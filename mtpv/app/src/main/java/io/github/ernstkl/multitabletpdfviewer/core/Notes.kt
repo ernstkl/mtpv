@@ -88,6 +88,17 @@ object NotesKey {
     fun isValid(key: String): Boolean = key.split('/').let { it.size == 2 && it.all(ID::matches) }
 }
 
+object NotesErasure {
+    /**
+     * The erased IDs of a page saved as [after] that was [before], with [erasedBefore]: strokes
+     * that went away are added, strokes that came back (redo, a merge) are taken out.
+     */
+    fun erased(erasedBefore: Set<Long>, before: List<Stroke>, after: List<Stroke>): Set<Long> {
+        val now = after.mapTo(HashSet()) { it.id }
+        return (erasedBefore + before.map { it.id }.filter { it !in now }) - now
+    }
+}
+
 object NotesMerge {
     /**
      * Notes edited on a secondary come back to the controller. If the controller's copy has not

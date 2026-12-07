@@ -24,6 +24,10 @@ object NotesJson {
         }
     }
 
+    fun idsToJson(ids: Collection<Long>): JSONArray = JSONArray().apply { ids.sorted().forEach { put(it) } }
+
+    fun idsFromJson(a: JSONArray?): Set<Long> = if (a == null) emptySet() else List(a.length()) { a.getLong(it) }.toSet()
+
     fun fromJson(a: JSONArray?): List<Stroke> {
         if (a == null) return emptyList()
         return List(a.length()) { i ->
@@ -45,9 +49,15 @@ object NotesJson {
  * filesDir/notes/<set ID>/<notes ID>/<page>.json (see [NotesKey]). Each save increments the page's
  * revision, which lets [NotesMerge] tell whether a secondary's edits can simply replace the stored
  * version. A file's last-modified time is when the page last changed: it is written only on a change.
+ * [onChange] is told the notes key of each song whose notes changed.
  */
-class NotesStore(context: Context) {
-    data class Page(val rev: Long, val strokes: List<Stroke>)
+class NotesStore(context: Context, private val onChange: (String) -> Unit = {}) {
+    /**
+     * A page's notes. [erased] holds the IDs of strokes that were on the page and are gone (erased
+     * or undone): a stroke never changes once drawn, so notes edited in two places can later be
+     * merged as all strokes minus all erased ones.
+     */
+    data class Page(val rev: Long, val strokes: List<Stroke>, val erased: Set<Long> = emptySet())
 
     private val dir = File(context.filesDir, "notes")
     private val loaded = HashMap<PageKey, Page>()
@@ -70,23 +80,36 @@ class NotesStore(context: Context) {
         if (!f.isFile) return null
         return runCatching {
             val o = JSONObject(f.readText())
-            Page(o.optLong("rev"), NotesJson.fromJson(o.optJSONArray("strokes")))
+            Page(o.optLong("rev"), NotesJson.fromJson(o.optJSONArray("strokes")), NotesJson.idsFromJson(o.optJSONArray("erased")))
         }.getOrNull()
     }
 
     @Synchronized
     fun save(key: PageKey, strokes: List<Stroke>): Page {
-        val page = Page(load(key).rev + 1, strokes)
+        val before = load(key)
+        val page = Page(before.rev + 1, strokes, NotesErasure.erased(before.erased, before.strokes, strokes))
         if (key.notesKey in deleted) return page
         val f = file(key)
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, f.name + ".tmp")
-        tmp.writeText(JSONObject().put("rev", page.rev).put("strokes", NotesJson.toJson(strokes)).toString())
+        val json = JSONObject().put("rev", page.rev).put("strokes", NotesJson.toJson(strokes))
+        if (page.erased.isNotEmpty()) json.put("erased", NotesJson.idsToJson(page.erased))
+        tmp.writeText(json.toString())
         tmp.renameTo(f)
         loaded[key] = page
         _changes.value++
+        onChange(key.notesKey)
         return page
     }
+
+    /** The pages of song [notesKey] that have notes or erased strokes, by page number. */
+    @Synchronized
+    fun pages(notesKey: String): Map<Int, Page> =
+        pageFiles(notesKey).mapNotNull { f ->
+            val n = f.name.removeSuffix(".json").toIntOrNull() ?: return@mapNotNull null
+            val p = read(f) ?: return@mapNotNull null
+            if (p.strokes.isEmpty() && p.erased.isEmpty()) null else n to p
+        }.toMap().toSortedMap()
 
     /** Stores notes edited on a secondary; returns true if they had to be merged with other changes. */
     @Synchronized
@@ -115,6 +138,7 @@ class NotesStore(context: Context) {
         }
         loaded.keys.removeAll { it.notesKey == to }
         _changes.value++
+        onChange(to)
     }
 
     /** Deletes the notes of song [notesKey], for good. */

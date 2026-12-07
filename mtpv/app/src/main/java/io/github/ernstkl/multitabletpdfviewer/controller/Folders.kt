@@ -5,11 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import io.github.ernstkl.multitabletpdfviewer.core.FolderCopy
 import io.github.ernstkl.multitabletpdfviewer.core.FolderFile
 import io.github.ernstkl.multitabletpdfviewer.core.Library
 import io.github.ernstkl.multitabletpdfviewer.core.LibraryEntry
 import io.github.ernstkl.multitabletpdfviewer.core.LibraryLevel
+import io.github.ernstkl.multitabletpdfviewer.core.MissingSong
 import io.github.ernstkl.multitabletpdfviewer.core.NotesKey
+import io.github.ernstkl.multitabletpdfviewer.core.SetFolder
 import io.github.ernstkl.multitabletpdfviewer.core.SetRecord
 import io.github.ernstkl.multitabletpdfviewer.core.SongEntry
 import io.github.ernstkl.multitabletpdfviewer.core.StoredFile
@@ -31,15 +34,107 @@ class Folders(private val context: Context) {
     private val dir = File(context.filesDir, "sets").apply { mkdirs() }
     private val resolver get() = context.contentResolver
 
-    /** Keeps read access to the picked [tree] across restarts. */
-    fun keepAccess(tree: Uri) = resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    /** Keeps access to the picked [tree] across restarts: read and write, or read only if that is all there is. */
+    fun keepAccess(tree: Uri) {
+        try {
+            resolver.takePersistableUriPermission(tree, READ_WRITE)
+        } catch (e: SecurityException) {
+            resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
 
     /** Releases every kept tree except those that [keep] (trees, or folders below them) are reached through. */
     fun releaseAllBut(keep: List<Uri>) {
         val needed = keep.mapNotNull { treeKey(it) }.toSet()
         resolver.persistedUriPermissions.filter { treeKey(it.uri) !in needed }.forEach {
-            resolver.releasePersistableUriPermission(it.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val flags = (if (it.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                (if (it.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+            resolver.releasePersistableUriPermission(it.uri, flags)
         }
+    }
+
+    enum class WriteAccess { YES, NOT_GRANTED, NOT_SUPPORTED }
+
+    /**
+     * Whether MTPV can keep the set's data in [folder] ([SetFolder]): write access kept for the
+     * tree it is reached through, and a provider that can create files there.
+     */
+    fun writeAccess(folder: Uri): WriteAccess {
+        val key = treeKey(folder) ?: return WriteAccess.NOT_SUPPORTED
+        val kept = resolver.persistedUriPermissions.filter { treeKey(it.uri) == key }
+        if (kept.none { it.isWritePermission }) {
+            // Picked before MTPV asked for write access: the picker granted it anyway, it may still be taken.
+            val taken = kept.any { runCatching { resolver.takePersistableUriPermission(it.uri, READ_WRITE) }.isSuccess }
+            if (!taken) return WriteAccess.NOT_GRANTED
+        }
+        val flags = runCatching {
+            resolver.query(folder, arrayOf(Document.COLUMN_FLAGS), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+        }.getOrNull() ?: 0
+        return if (flags and Document.FLAG_DIR_SUPPORTS_CREATE != 0) WriteAccess.YES else WriteAccess.NOT_SUPPORTED
+    }
+
+    /**
+     * MTPV's own subfolder for controller [controller] in [folder], MTPV-metadata/<controller>/,
+     * created if needed, with a README in MTPV-metadata.
+     */
+    fun metadataDir(folder: Uri, controller: String): Uri {
+        val meta = subfolder(folder, SetFolder.DIR)
+        val metaFiles = files(meta)
+        if (SetFolder.README !in metaFiles) {
+            writeFile(meta, metaFiles, SetFolder.README, SetFolder.README_TEXT.toByteArray(), "text/plain")
+        }
+        return subfolder(meta, controller)
+    }
+
+    private fun subfolder(parent: Uri, name: String): Uri {
+        list(parent)?.firstOrNull { it.isDir && it.name == name }?.let {
+            return DocumentsContract.buildDocumentUriUsingTree(parent, it.id)
+        }
+        val uri = DocumentsContract.createDocument(resolver, parent, Document.MIME_TYPE_DIR, name)
+            ?: throw IOException("cannot create $name")
+        if (this.name(uri) != name) {
+            runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            throw IOException("the storage does not keep the name $name")
+        }
+        return uri
+    }
+
+    /** The files in [dir], by name to document ID. */
+    fun files(dir: Uri): MutableMap<String, String> =
+        list(dir)?.filter { !it.isDir }?.associate { it.name to it.id }?.toMutableMap()
+            ?: throw IOException("cannot read the folder")
+
+    /**
+     * Writes [content] as file [name] in [dir], whose [files] (name to document ID) are kept up to
+     * date. SAF cannot replace a file in one step, so the content goes to [name].new first, then
+     * replaces [name], then .new goes: whenever the write stops, one of the two is whole.
+     */
+    fun writeFile(dir: Uri, files: MutableMap<String, String>, name: String, content: ByteArray, mime: String = OCTET) {
+        val new = name + SetFolder.NEW
+        deleteFile(dir, files, new)
+        create(dir, files, new, content, mime)
+        deleteFile(dir, files, name)
+        create(dir, files, name, content, mime)
+        deleteFile(dir, files, new)
+    }
+
+    fun deleteFile(dir: Uri, files: MutableMap<String, String>, name: String) {
+        val id = files[name] ?: return
+        DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(dir, id))
+        files -= name
+    }
+
+    /** "application/octet-stream" keeps the name as it is: with another type, a provider may add an extension. */
+    private fun create(dir: Uri, files: MutableMap<String, String>, name: String, content: ByteArray, mime: String) {
+        val uri = DocumentsContract.createDocument(resolver, dir, mime, name) ?: throw IOException("cannot create $name")
+        if (this.name(uri) != name) {
+            runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            throw IOException("the storage does not keep the name $name")
+        }
+        files[name] = DocumentsContract.getDocumentId(uri)
+        resolver.openOutputStream(uri, "w")?.use { it.write(content) } ?: throw IOException("cannot write $name")
     }
 
     /** Authority and tree document ID: the same for a tree URI and every document URI built on it. */
@@ -127,6 +222,10 @@ class Folders(private val context: Context) {
 
     fun load(folder: Uri): SetRecord? = read(file(folder))
 
+    /** Changes the record of [folder], if it has one, without losing a change saved meanwhile. */
+    @Synchronized
+    fun update(folder: Uri, f: (SetRecord) -> SetRecord): SetRecord? = load(folder)?.let(f)?.also { save(folder, it) }
+
     /** The records of all sets, to find a moved set or other copies of a song. */
     fun all(): List<SetRecord> =
         dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty().mapNotNull(::read)
@@ -154,13 +253,23 @@ class Folders(private val context: Context) {
                 j.keys().asSequence().associateWith { n -> j.getJSONObject(n).let { SongEntry(it.getString("fileId"), it.getString("notesId")) } }
             }.orEmpty()
             val path = o.optJSONArray("path")?.let { a -> List(a.length()) { a.getString(it) } }
+            val missing = o.optJSONArray("missing")?.let { a ->
+                List(a.length()) { a.getJSONObject(it) }.map {
+                    MissingSong(it.getString("name"), SongEntry(it.getString("fileId"), it.getString("notesId")), it.getLong("since"))
+                }
+            }.orEmpty()
+            val copy = o.optJSONObject("folderCopy")?.let { c ->
+                val h = c.getJSONObject("hashes")
+                FolderCopy(c.getLong("counter"), h.keys().asSequence().associateWith { h.getString(it) })
+            }
             SetRecord(
                 o.optString("id").ifEmpty { NotesKey.newId() }, o.getString("folder"), o.getString("name"), order, files,
-                excluded, songs, path,
+                excluded, songs, path, missing, copy,
             )
         }.getOrNull()
     }
 
+    @Synchronized
     fun save(folder: Uri, r: SetRecord) {
         val files = JSONArray()
         r.files.forEach {
@@ -175,6 +284,17 @@ class Folders(private val context: Context) {
             .put("files", files).put("excluded", JSONArray(r.excluded.toList())).put("songs", songs)
             .put("lastOpened", System.currentTimeMillis())
         r.path?.let { o.put("path", JSONArray(it)) }
+        if (r.missing.isNotEmpty()) {
+            val missing = JSONArray()
+            r.missing.forEach {
+                missing.put(
+                    JSONObject().put("name", it.name).put("fileId", it.entry.fileId).put("notesId", it.entry.notesId)
+                        .put("since", it.since)
+                )
+            }
+            o.put("missing", missing)
+        }
+        r.folderCopy?.let { c -> o.put("folderCopy", JSONObject().put("counter", c.counter).put("hashes", JSONObject(c.hashes))) }
         val f = file(folder)
         val tmp = File(dir, f.name + ".tmp")
         tmp.writeText(o.toString())
@@ -190,6 +310,9 @@ class Folders(private val context: Context) {
     }
 
     companion object {
+        private const val READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        private const val OCTET = "application/octet-stream"
+
         /** The top folder of a picked [tree], as a document URI. */
         fun folderOf(tree: Uri): Uri = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
     }

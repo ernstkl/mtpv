@@ -32,12 +32,16 @@ class SongReconcileTest {
     private var next = 0
     private fun newId() = "new${next++}"
 
+    private val day = 24 * 60 * 60 * 1000L
+
     private fun reconcile(
         present: Map<String, String?>,
         old: Map<String, SongEntry> = this.old,
         oldDocs: Map<String, String> = emptyMap(),
         newDocs: Map<String, String> = emptyMap(),
-    ) = SongReconcile.reconcile(old, oldDocs, present, newDocs, ::newId)
+        missing: List<MissingSong> = emptyList(),
+        now: Long = 100 * day,
+    ) = SongReconcile.reconcile(old, oldDocs, present, newDocs, ::newId, missing, now)
 
     @Test
     fun unchangedFolderKeepsItsSongs() {
@@ -62,10 +66,45 @@ class SongReconcileTest {
     }
 
     @Test
-    fun removedFileTakesItsNotes() {
+    fun removedFileGoesMissingWithItsNotes() {
         val c = reconcile(mapOf("A.pdf" to "ha"))
-        assertEquals(listOf("nb"), c.removed)
+        assertEquals(emptyList<String>(), c.removed)
+        assertEquals(listOf(MissingSong("B.pdf", SongEntry("hb", "nb"), 100 * day)), c.missing)
         assertEquals(setOf("A.pdf"), c.songs.keys)
+    }
+
+    @Test
+    fun missingSongComesBackWithItsFile() {
+        val gone = listOf(MissingSong("B.pdf", SongEntry("hb", "nb"), 90 * day))
+        val c = reconcile(mapOf("A.pdf" to "ha", "B.pdf" to "hb"), old = old - "B.pdf", missing = gone)
+        assertEquals(old, c.songs)
+        assertEquals(emptyList<MissingSong>(), c.missing)
+        assertEquals(emptyList<String>(), c.added + c.removed)
+    }
+
+    @Test
+    fun missingSongComesBackUnderAnotherName() {
+        val gone = listOf(MissingSong("B.pdf", SongEntry("hb", "nb"), 90 * day))
+        val c = reconcile(mapOf("A.pdf" to "ha", "B2.pdf" to "hb"), old = old - "B.pdf", missing = gone)
+        assertEquals(SongEntry("hb", "nb"), c.songs["B2.pdf"])
+        assertEquals(mapOf("B.pdf" to "B2.pdf"), c.renamed)
+    }
+
+    @Test
+    fun missingSongStaysWhileItsFileIsUnreadable() {
+        val gone = listOf(MissingSong("B.pdf", SongEntry("hb", "nb"), 90 * day))
+        val c = reconcile(mapOf("A.pdf" to "ha", "B.pdf" to null), old = old - "B.pdf", missing = gone)
+        assertEquals(gone, c.missing)
+        assertEquals(setOf("A.pdf"), c.songs.keys)
+    }
+
+    @Test
+    fun missingSongIsDroppedAfterThirtyDays() {
+        val kept = MissingSong("B.pdf", SongEntry("hb", "nb"), 100 * day - SongReconcile.KEEP_MS)
+        val expired = MissingSong("C.pdf", SongEntry("hc", "nc"), 100 * day - SongReconcile.KEEP_MS - 1)
+        val c = reconcile(mapOf("A.pdf" to "ha"), old = old - "B.pdf", missing = listOf(kept, expired))
+        assertEquals(listOf(kept), c.missing)
+        assertEquals(listOf("nc"), c.removed)
     }
 
     @Test
@@ -83,11 +122,23 @@ class SongReconcileTest {
     }
 
     @Test
-    fun changedContentIsRemovalPlusNewSong() {
+    fun changedContentIsANewSongAndTheOldOneGoesMissing() {
         val c = reconcile(mapOf("A.pdf" to "ha2", "B.pdf" to "hb"))
-        assertEquals(listOf("na"), c.removed)
+        assertEquals(emptyList<String>(), c.removed)
+        assertEquals(listOf(MissingSong("A.pdf", SongEntry("ha", "na"), 100 * day)), c.missing)
         assertEquals(listOf("A.pdf"), c.added)
         assertEquals(SongEntry("ha2", "new0"), c.songs["A.pdf"])
+    }
+
+    @Test
+    fun oldContentBackBringsItsNotesBack() {
+        // A half-copied file had another hash; now it is whole again.
+        val old = mapOf("A.pdf" to SongEntry("broken", "nx"))
+        val gone = listOf(MissingSong("A.pdf", SongEntry("ha", "na"), 99 * day))
+        val c = reconcile(mapOf("A.pdf" to "ha"), old = old, missing = gone)
+        assertEquals(SongEntry("ha", "na"), c.songs["A.pdf"])
+        assertEquals(listOf(MissingSong("A.pdf", SongEntry("broken", "nx"), 100 * day)), c.missing)
+        assertEquals(emptyMap<String, String>(), c.renamed)
     }
 
     @Test
@@ -105,10 +156,11 @@ class SongReconcileTest {
             mapOf("Y1.pdf" to "hx", "Y2.pdf" to "hx"), old,
             oldDocs = mapOf("X1.pdf" to "d1", "X2.pdf" to "d2"), newDocs = mapOf("Y1.pdf" to "d2", "Y2.pdf" to "d9"),
         )
-        assertEquals(mapOf("X2.pdf" to "Y1.pdf"), c.renamed)
+        assertEquals(mapOf("X2.pdf" to "Y1.pdf", "X1.pdf" to "Y2.pdf"), c.renamed)
         assertEquals("n2", c.songs.getValue("Y1.pdf").notesId)
-        assertEquals(listOf("n1"), c.removed)
-        assertEquals(listOf("Y2.pdf"), c.added)
+        // The other file with that content gets the remaining song back.
+        assertEquals("n1", c.songs.getValue("Y2.pdf").notesId)
+        assertEquals(emptyList<String>(), c.removed + c.added)
     }
 }
 

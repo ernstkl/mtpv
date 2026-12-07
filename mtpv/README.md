@@ -76,7 +76,8 @@ on Android 14+; older controllers resolve once and resolve again when a secondar
    to show them (↑ goes back up), and *Show this folder as a set* opens the PDFs of the folder shown.
    Folders starting with "." and folders without PDFs are not shown. The PDFs of a set follow each
    other like one long PDF, in alphabetical order (numbers by value, so "2" comes before "10"). Opening
-   the same folder again keeps its order; files added since go to the end, removed ones drop out.
+   the same folder again keeps its order; files added since go to the end, removed ones drop out
+   (their place, tick and notes are kept for 30 days in case they come back).
    Subfolders are not included. **Songs** lists the set: tap a song
    to show it from the leftmost screen, drag = to change the order, untick a song to leave its pages
    out (it stays in the list, so it can be ticked again). Order and ticks are kept for that folder.
@@ -84,7 +85,12 @@ on Android 14+; older controllers resolve once and resolve again when a secondar
    **♫** next to ☰ opens **Songs** directly (or the library, without a set); only the controller has it,
    so it also shows which screen is the controller. **«** and **»** in the bar at the top of the leftmost
    screen show the previous or next song there (see *Page numbers* below).
-6. Library data: a renamed file keeps its place, tick and notes. If the library moves (say from the SD card to
+6. Library data: a renamed file keeps its place, tick and notes. MTPV keeps the order, ticks and notes of
+   each set in its folder too, in a subfolder `MTPV-metadata` (written when MTPV leaves the screen), so they
+   are backed up wherever the library is kept, a synced folder say. Do not edit or delete it; copying the
+   whole set folder copies it along. If MTPV may only read the library and cannot get write access by
+   itself, it says so when a set is opened: pick the library folder again under **Library folder**.
+   If the library moves (say from the SD card to
    internal storage), pick it again under **Library folder**: each set found at the same place in it
    keeps its order, ticks and notes.
    **Library → Export all data…** saves the notes, song order and ticks of all sets, and the note tool
@@ -130,10 +136,12 @@ undone). Without a stylus, tap the square finger switch at the left of the bar (
 finger then draws like the stylus, and taps and swipes on the page no longer turn it, so use a pedal or switch it off again.
 Tool and finger switch are the same on all screens, like one big sheet of paper: what you pick on
 one screen is picked on all of them. A stylus always draws, whatever the finger switch says.
-Notes belong to the set, not to the PDF: the folder is only what MTPV reads, and MTPV never writes
-to it. Order, ticks and notes are kept in the app, so a copy of the PDF in another set, or under
-another name in the same set, has notes of its own, and a new set starts without notes. Deleting a
-file from the folder, or changing its content, deletes its notes; renaming it keeps them.
+Notes belong to the set, not to the PDF: MTPV never changes the PDFs. Order, ticks and notes are
+kept in the app and in the set folder's `MTPV-metadata`, so a copy of the PDF in another set, or under
+another name in the same set, has notes of its own, and a new set starts without notes. Renaming a
+file keeps its notes. Deleting a file from the folder, or changing its content, hides its notes; if the
+file (with that content) is back within 30 days, so are they, otherwise they are deleted. Whoever gets
+a copy of the set folder gets its notes too.
 **Copy notes from…** in the menu gives the song on the leftmost screen the notes of another song
 with exactly the same PDF, in any set (newest first, with set and date); they replace its own.
 
@@ -174,14 +182,24 @@ the page there tells how to install MTPV.
   with `already_paired`.
 - PDFs are identified by SHA-256 and sent once; both roles keep them in `filesDir/pdfs`
   (100 files / 2 GB, least recently used are removed first; the controller never removes the open set's files).
-- A folder is read through the Storage Access Framework (read access only, kept across restarts; one
+- A folder is read through the Storage Access Framework (read and write access, kept across restarts; one
   grant for the library folder covers every folder below it). Its
   new or changed PDFs are copied into the cache when the folder is read; `filesDir/sets/<hash of the folder's document ID>.json` keeps the
   song order and each file's size and date, so unchanged files are not read again, plus a random set
   ID, each song's notes ID and the folder's path below the library folder. When the library moved,
   its folders have new document IDs: a record is then re-associated with the folder at the same
-  path, if most of its files are there. A single
-  PDF gets a record of its own, keyed by its document. Secondaries only ever see single files: the
+  path, if most of its files are there. A song whose file is gone or changed stays in the record as
+  missing, with the date it went missing, and is dropped at the first opening after 30 days. A single
+  PDF gets a record of its own, keyed by its document.
+- A folder set is also written to `MTPV-metadata/<controller UUID>/` in its folder when MTPV leaves the
+  screen (and at start, for sets marked as not yet written): `set.json` (format, counter, order,
+  excluded songs, songs with file name, PDF hash, notes file and missing date) and one notes file per
+  song with notes (per page the strokes and the IDs of erased strokes). Only changed files are written,
+  each first as `<name>.new`; the record keeps the SHA-256 of what was written. Each installation
+  writes only its own subfolder. A failed write (a cloud provider such as Nextcloud uploads at once and
+  fails while the network changes) is tried again after 15, 30 and 45 s, then at the next start or
+  leaving the screen. A library picked before MTPV asked for write access gets it without asking again
+  where the picker granted it anyway. The folder is not read back yet. Secondaries only ever see single files: the
   controller works out each screen's file and page.
 - Every display command carries a version (strictly increasing, persisted); secondaries ignore older ones.
 - Notes are vector strokes in page-relative coordinates. The controller keeps the authoritative copy
@@ -203,7 +221,7 @@ the page there tells how to install MTPV.
   secondary reachable both there and on a home Wi-Fi keeps its direct address while it answers.
   Discovery and the address scan work in the group as on any Wi-Fi; a scan runs as soon as a tablet
   joins.
-- Folder access: MTPV keeps read access only to the library folder and the open set's folder, and
+- Folder access: MTPV keeps access only to the library folder and the open set's folder, and
   gives up the rest (Android allows an app at most 512 such grants).
 
 On screen only: there is no service. Each role uses the network only between the activity's

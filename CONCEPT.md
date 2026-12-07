@@ -34,9 +34,10 @@ up to the last page. A page turn on any screen moves *start* by one, so every sc
 
 ## A set is a view on a folder
 
-The folder of PDFs (the set's base folder) is **input** to the app, nothing more. MTPV reads it,
-copies the PDFs into its own storage and never writes to it. A set is MTPV's view on that folder:
-it adds what the plain list of files lacks, and keeps all of it in app storage:
+The PDFs in the folder (the set's base folder) are **input** to the app. MTPV reads them and copies
+them into its own storage; it never changes them. A set is MTPV's view on that folder: it adds what
+the plain list of files lacks, and keeps it in app storage and in the folder itself (see *The set in
+its folder*):
 
 - the order of the songs,
 - whether each song is shown or left out,
@@ -46,10 +47,11 @@ it adds what the plain list of files lacks, and keeps all of it in app storage:
 Rules that follow from this:
 
 - A file renamed in the folder is the same song: it keeps its place, tick and notes.
-- A file that leaves the folder takes everything the set added to it with it: place, tick and
-  notes.
-- A file that is overwritten keeps its place and tick, but loses its notes: they were made for the
-  old content.
+- A file that leaves the folder goes missing: the set keeps its place, tick and notes hidden for 30
+  days, and a file with the same content brings them back. After that they are gone. A folder that
+  is still being copied or synced lacks files for a while, and must not lose their notes.
+- A file that is overwritten keeps its place and tick, but not its notes: they were made for the
+  old content. They are kept hidden the same way, and come back if the old content does.
 - A new set starts without notes, even if its PDFs have notes in other sets. Notes reach a song
   only by an explicit act: **Copy notes from…** on that song (from any song with exactly the same
   PDF). Planned feature: a PDF with notes embedded by MTPV, put into the folder, brings its notes
@@ -57,8 +59,37 @@ Rules that follow from this:
 - When the library moves, a set follows its folder (same place below the library folder, most
   files still there): it is the same view on the same folder.
 
-The PDF does not carry the notes, and the app should not pretend it does: copying a PDF to
-another folder copies the input, not the set. User texts (README, Help) say so plainly.
+The PDF does not carry the notes, and the app should not pretend it does: copying a single PDF to
+another folder copies the input, not the set. Copying the whole folder copies its `MTPV-metadata/`
+too, and sharing the folder shares the notes. User texts (README, Help) say so plainly.
+
+## The set in its folder
+
+A set opened from a folder keeps its data in that folder too, so that it is backed up wherever the
+folder is kept, a synced folder say:
+
+```
+<set folder>/
+  01 Song A.pdf
+  MTPV-metadata/
+    README.txt
+    <controller ID>/
+      set.json          format, counter, order, songs left out, songs: file name, PDF hash, notes file
+      01 Song A.pdf.json  the song's notes: per page the strokes and the IDs of erased strokes
+```
+
+- Each MTPV installation writes only its own subfolder, so no other installation, a reinstall
+  included, can overwrite what one wrote. The folder holds no internal IDs: songs are named by file
+  name and PDF hash, and the notes keys stay inside the controller, so the protocol does not change.
+- App storage is the working copy and changes at once. The folder is written when MTPV leaves the
+  screen, and at start for changes a crash kept back; only files that changed are written, each
+  first as `<name>.new`, since the Storage Access Framework cannot replace a file in one step.
+  Each write that changes anything raises the counter.
+- A folder MTPV cannot write to (only read access granted, or a provider that does not allow it)
+  keeps its set on the tablet only, and MTPV says so when the set is opened. A single PDF keeps its
+  data in app storage only: its folder could be anything.
+- Planned: reading the folder back when the set is opened, so a moved folder or a new tablet gets
+  the set with its notes.
 
 ## Building blocks
 
@@ -80,8 +111,8 @@ another folder copies the input, not the set. User texts (README, Help) say so p
   late or repeated request can never move a screen backwards.
 - **Content-addressed files.** PDFs are identified by their SHA-256 hash, uploaded once and cached
   on both sides.
-- **Sets live on the controller only.** A secondary gets single (file, page) targets and never
-  learns about sets. Each PDF is copied into the controller's cache, so a file changing in the
+- **Sets live on the controller (and in their folders).** A secondary gets single (file, page)
+  targets and never learns about sets. Each PDF is copied into the controller's cache, so a file changing in the
   folder cannot change content under a known hash. A set record is keyed by its folder's document
   ID, so it is the same set whether the folder was picked directly or reached through the library.
   The record also keeps a random set ID and the folder's path below the library folder. When the
@@ -92,9 +123,10 @@ another folder copies the input, not the set. User texts (README, Help) say so p
   edge swipe, so it never clashes with the pen or page turns.
 - **Notes per song.** Notes belong to a song (a file name in a set), keyed by the set ID and a random
   notes ID, so copies of one PDF have notes of their own. A display command names the PDF to render
-  and, separately, the song's notes key. A song's notes follow a rename and are deleted when its file
-  leaves the folder or is overwritten. A song gets another song's notes only through Copy notes
-  from…, which gives it a new notes ID; its old notes are deleted.
+  and, separately, the song's notes key. A song's notes follow a rename. When its file leaves the
+  folder or is overwritten, they are kept hidden for 30 days and then deleted. A song gets another
+  song's notes only through Copy notes from…, which gives it a new notes ID; its old notes are
+  deleted.
 - **Single owner for notes.** The controller holds the authoritative copy of all notes. A secondary
   edits only the page it shows; the controller fetches those edits before it gives that secondary
   another page. Strokes are vectors in page-relative coordinates, independent of screen size.

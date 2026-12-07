@@ -25,9 +25,11 @@ import io.github.ernstkl.multitabletpdfviewer.core.PageRenderer
 import io.github.ernstkl.multitabletpdfviewer.core.PairCode
 import io.github.ernstkl.multitabletpdfviewer.core.Paging
 import io.github.ernstkl.multitabletpdfviewer.core.SetAdoption
+import io.github.ernstkl.multitabletpdfviewer.core.SetFolder
 import io.github.ernstkl.multitabletpdfviewer.core.SetOrder
 import io.github.ernstkl.multitabletpdfviewer.core.SetRecord
 import io.github.ernstkl.multitabletpdfviewer.core.Song
+import io.github.ernstkl.multitabletpdfviewer.core.SongEntry
 import io.github.ernstkl.multitabletpdfviewer.core.SongReconcile
 import io.github.ernstkl.multitabletpdfviewer.core.SongSet
 import io.github.ernstkl.multitabletpdfviewer.core.StoredFile
@@ -141,12 +143,18 @@ data class ControllerState(
 class ControllerRuntime(private val app: MtpvApp) : NotesHub {
     private val prefs = app.prefs
     private val cache = app.cache
-    private val notes = NotesStore(app)
+    private val notes = NotesStore(app) { key -> markPending(key.substringBefore('/')) }
     private val folders = Folders(app)
     val notesChanges: StateFlow<Long> = notes.changes
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Writes of a folder's song order, one after the other, so the last one wins. */
     private val orderWrites = Dispatchers.IO.limitedParallelism(1)
+    /** Writes of sets into their folders ([SetFolder]); not cancelled by [stop], so the last changes get there. */
+    private val folderScope = CoroutineScope(SupervisorJob() + orderWrites)
+    /** IDs of the sets with changes not yet in their folders, kept across restarts. */
+    private val pending = HashSet(prefs.pendingSets)
+    /** Folders whose set was said to be kept on this tablet only, in this run. */
+    private val warnedReadOnly = HashSet<String>()
     private val versions = VersionClock({ prefs.lastVersion }, { prefs.lastVersion = it })
     private val links = mutableMapOf<String, Pair<SecondaryLink, Job>>()
     private var discovery: Discovery? = null
@@ -189,6 +197,12 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
     fun start() {
         scope.launch(Dispatchers.Main) { followDirect() }
         if (_state.value.session.set == null) reloadFolder() else relocateFolder()
+        // The restored set counts as opened: written to its folder (the first time too), or the user told why not.
+        _state.value.session.folder?.let(Uri::parse)?.let { folder ->
+            folderScope.launch { folders.load(folder)?.let { checkWriteAccess(folder, it) } }
+        }
+        // Also changes a crash or kill kept from their folders.
+        writeSetFolders()
     }
 
     /** MTPV came to the screen (main thread): find the secondaries and bring them in line. */
@@ -221,6 +235,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         links.values.forEach { it.second.cancel() }
         links.clear()
         _state.update { it.copy(links = emptyMap(), held = emptyMap(), scanning = false) }
+        writeSetFolders()
     }
 
     fun stop() {
@@ -353,6 +368,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
             Song(n, f.fileId, record.notesKey(n) ?: return@mapNotNull null, f.pageCount, n in record.excluded)
         })
         if (set.songs.isEmpty()) error("no PDFs in $name")
+        checkWriteAccess(folder, record)
         withContext(Dispatchers.Main) {
             updateSession { s ->
                 val first = when {
@@ -370,10 +386,105 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
     }
 
     /**
+     * A folder set is written to its folder when MTPV leaves the screen ([SetFolder]); if it cannot
+     * be, the user is told once per run that its data stays on this tablet.
+     */
+    private fun checkWriteAccess(folder: Uri, record: SetRecord) {
+        val access = folders.writeAccess(folder)
+        Log.i(TAG, "set ${record.name}: write access $access")
+        val why = when (access) {
+            Folders.WriteAccess.YES -> {
+                // Also the first write of a set that has none in its folder yet.
+                markPending(record.id)
+                return
+            }
+            Folders.WriteAccess.NOT_GRANTED ->
+                "MTPV may only read this folder. To keep them in the set folder too, choose the library folder again " +
+                    "(menu: Library → Library folder) and allow access."
+            Folders.WriteAccess.NOT_SUPPORTED -> "This folder's storage does not let MTPV write there."
+        }
+        if (warnedReadOnly.add(folder.toString())) {
+            showMessage("The notes, song order and ticks of ${record.name} are kept on this tablet only. $why")
+        }
+    }
+
+    private fun markPending(setId: String) = synchronized(pending) {
+        if (pending.add(setId)) prefs.pendingSets = pending.toSet()
+    }
+
+    /** Retries left after a failed write, see [writeSetFolders]. */
+    private var folderRetries = FOLDER_RETRIES
+
+    /**
+     * Writes every set with changes not yet in its folder, one after the other. A set whose
+     * folder cannot be written to is dropped from the list: opening it marks it again. One that
+     * fails is tried again a few times while the app lives (a cloud folder fails while the network
+     * changes, as when the direct network stops), and else at the next start or leaving the screen.
+     */
+    private fun writeSetFolders(retry: Boolean = false) {
+        folderScope.launch {
+            if (!retry) folderRetries = FOLDER_RETRIES
+            val ids = synchronized(pending) { pending.toSet() }
+            if (ids.isEmpty()) return@launch
+            var failed = false
+            val records = folders.all().associateBy { it.id }
+            for (id in ids) {
+                // Taken off first: a change made while it is written marks it again.
+                synchronized(pending) {
+                    pending -= id
+                    prefs.pendingSets = pending.toSet()
+                }
+                val r = records[id] ?: continue
+                val folder = Uri.parse(r.folder)
+                if (!DocumentsContract.isTreeUri(folder)) continue
+                val access = folders.writeAccess(folder)
+                if (access != Folders.WriteAccess.YES) {
+                    Log.i(TAG, "set ${r.name} not written to its folder: $access")
+                    continue
+                }
+                try {
+                    writeSetFolder(folder, r)
+                } catch (e: Exception) {
+                    Log.w(TAG, "could not write the set to its folder", e)
+                    markPending(id)
+                    failed = true
+                }
+            }
+            if (failed && folderRetries > 0) {
+                val wait = FOLDER_RETRY_MS * (FOLDER_RETRIES - folderRetries + 1)
+                folderRetries--
+                folderScope.launch {
+                    delay(wait)
+                    writeSetFolders(retry = true)
+                }
+            }
+        }
+    }
+
+    /** Brings MTPV's subfolder of [folder] in line with [r] and the notes of its songs, writing only what changed. */
+    private fun writeSetFolder(folder: Uri, r: SetRecord) {
+        fun song(name: String, e: SongEntry, since: Long?) = SetFolder.Song(
+            name, e.fileId, since, SetFolder.notesJson(name, e.fileId, notes.pages(NotesKey.of(r.id, e.notesId))),
+        )
+        val present = r.order.filter { it in r.songs } + r.songs.keys.filter { it !in r.order }
+        val songs = present.map { song(it, r.songs.getValue(it), null) } + r.missing.map { song(it.name, it.entry, it.since) }
+        val contents = SetFolder.contents(prefs.deviceUuid, prefs.deviceName, r.order, r.excluded, songs)
+        val dir = folders.metadataDir(folder, prefs.deviceUuid)
+        val files = folders.files(dir)
+        val plan = SetFolder.plan(contents, files.keys, r.folderCopy, System.currentTimeMillis())
+        if (plan.isEmpty) return
+        plan.write.forEach { (name, text) -> folders.writeFile(dir, files, name, text.toByteArray()) }
+        plan.delete.forEach { folders.deleteFile(dir, files, it) }
+        folders.update(folder) { it.copy(folderCopy = plan.copy) }
+        Log.i(TAG, "set ${r.name} written to its folder: ${plan.write.size} files, ${plan.delete.size} deleted, counter ${plan.copy.counter}")
+    }
+
+    /**
      * Brings the record of [folder] (or of a single PDF) up to date with the files read now
      * ([hashes]: each listed file with its hash, null if it could not be read): songs follow
-     * renames, those whose file is gone or changed lose their notes, and new songs start without
-     * notes, even if their PDF has notes in another set (see [copyNotes]).
+     * renames, those whose file is gone or changed go missing ([SongReconcile]) and are dropped with
+     * their notes after a while, and new songs start without notes, even if their PDF has notes in
+     * another set (see [copyNotes]).
      */
     private fun updateRecord(
         folder: Uri,
@@ -386,19 +497,26 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         val changes = SongReconcile.reconcile(
             old?.songs.orEmpty(), old?.files.orEmpty().associate { it.file.name to it.file.documentId },
             hashes, stored.associate { it.file.name to it.file.documentId }, NotesKey::newId,
+            old?.missing.orEmpty(), System.currentTimeMillis(),
         )
         fun renamed(n: String) = changes.renamed[n] ?: n
-        val record = SetRecord(
+        // Missing songs keep their places and ticks.
+        val names = hashes.keys + changes.missing.map { it.name }
+        val built = SetRecord(
             id = old?.id ?: NotesKey.newId(),
             folder = folder.toString(),
             name = name,
-            order = SetOrder.merge(old?.order.orEmpty().map(::renamed), hashes.keys),
+            order = SetOrder.merge(old?.order.orEmpty().map(::renamed), names),
             files = stored,
-            excluded = old?.excluded.orEmpty().map(::renamed).toSet() intersect hashes.keys,
+            excluded = old?.excluded.orEmpty().map(::renamed).toSet() intersect names,
             songs = changes.songs,
             path = path ?: old?.path,
+            missing = changes.missing,
         )
-        folders.save(folder, record)
+        // What is in the set folder may have been written while the files were read.
+        val record = synchronized(folders) {
+            built.copy(folderCopy = folders.load(folder)?.folderCopy ?: old?.folderCopy).also { folders.save(folder, it) }
+        }
         if (old != null && old.folder != record.folder) folders.remove(old)
         changes.removed.forEach { notes.delete(NotesKey.of(record.id, it)) }
         return record
@@ -525,9 +643,11 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         val names = songs.map { it.name }
         val excluded = songs.filter { it.excluded }.map { it.name }.toSet()
         scope.launch(orderWrites) {
-            folders.load(folder)?.let { r ->
-                folders.save(folder, r.copy(order = SetOrder.reordered(r.order, names), excluded = excluded))
+            // Names that are no songs here (missing songs) keep their ticks.
+            folders.update(folder) { r ->
+                r.copy(order = SetOrder.reordered(r.order, names), excluded = r.excluded.filter { it !in names }.toSet() + excluded)
             }
+                ?.let { markPending(it.id) }
         }
     }
 
@@ -868,7 +988,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
             val notesId = NotesKey.newId()
             val key = NotesKey.of(setId, notesId)
             notes.copy(source.notesKey, key)
-            folders.save(Uri.parse(record.folder), record.copy(songs = record.songs + (ui.song to entry.copy(notesId = notesId))))
+            folders.update(Uri.parse(record.folder)) { it.copy(songs = it.songs + (ui.song to entry.copy(notesId = notesId))) }
             notes.delete(ui.notesKey)
             withContext(Dispatchers.Main) {
                 updateSession { s ->
@@ -1073,6 +1193,8 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
 
     companion object {
         private const val TAG = "MtpvController"
+        private const val FOLDER_RETRIES = 3
+        private const val FOLDER_RETRY_MS = 15_000L
         private const val PAIR_TIMEOUT_MS = 60_000L
         private const val FLUSH_TIMEOUT_MS = 5_000L
         /** mDNS gets this long after start before the first scan. */

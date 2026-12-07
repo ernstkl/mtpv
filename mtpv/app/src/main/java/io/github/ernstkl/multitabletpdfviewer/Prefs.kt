@@ -91,6 +91,11 @@ class Prefs(private val context: Context) {
         get() = sp.getString("directJoin", null)
         set(value) = sp.edit().putString("directJoin", value).apply()
 
+    /** Controller: IDs of the sets with changes not yet written to their folders ([SetFolder]). */
+    var pendingSets: Set<String>
+        get() = sp.getStringSet("pendingSets", null)?.toSet().orEmpty()
+        set(value) = sp.edit().putStringSet("pendingSets", value.toSet()).apply()
+
     var lastVersion: Long
         get() = sp.getLong("lastVersion", 0)
         set(value) = sp.edit().putLong("lastVersion", value).apply()

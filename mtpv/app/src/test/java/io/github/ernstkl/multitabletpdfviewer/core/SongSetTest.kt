@@ -171,6 +171,11 @@ class SetOrderTest {
     }
 
     @Test
+    fun reorderedKeepsAMissingSongAfterTheSongBefore() {
+        assertEquals(listOf("Gone", "C", "A", "B", "Gone2"), SetOrder.reordered(listOf("Gone", "A", "B", "Gone2", "C"), listOf("C", "A", "B")))
+    }
+
+    @Test
     fun renamedFileIsNew() {
         assertEquals(listOf("B", "A2"), SetOrder.merge(listOf("A", "B"), listOf("A2", "B")))
     }

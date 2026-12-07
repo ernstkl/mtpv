@@ -85,7 +85,9 @@ private val Sections = listOf(
                 "then pick a set under Open set from library…. A folder with subfolders opens to show them; ↑ goes back up.",
             "The songs follow each other in alphabetical order. " +
                 "Under Songs, tap a song to jump to it, drag = to change the order, untick a song to leave it out.",
-            "The set folder is only read, never changed. Order, ticks and notes stay in MTPV.",
+            "MTPV never changes the PDFs. It keeps order, ticks and notes in the set folder too, in MTPV-metadata, " +
+                "so they are backed up with the folder. Do not delete it; copying the folder copies the notes along.",
+            "If MTPV says a set is kept on this tablet only, pick the library folder again and allow access.",
             "Moved the library? Pick it again under Library → Library folder: sets keep their order, ticks and notes.",
         ),
     ),
@@ -98,7 +100,8 @@ private val Sections = listOf(
                 "taps and swipes on the page then no longer turn it. A stylus always draws. " +
                 "Tool and finger button change on all screens at once.",
             "Notes belong to the song in its set: a new set starts without notes, and a copy of a PDF in another set " +
-                "has notes of its own. Renaming a file keeps its notes; deleting it or changing its content deletes them.",
+                "has notes of its own. Renaming a file keeps its notes. Deleting it or changing its content hides them " +
+                "for 30 days: if the file is back by then, so are its notes.",
             "Copy notes from… in the menu takes the notes of the same PDF from another song.",
         ),
     ),

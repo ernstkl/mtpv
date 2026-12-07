@@ -20,7 +20,8 @@ object Library {
     /** The deepest path the title shows in full; deeper ones skip the folders in between. */
     private const val TITLE_LEVELS = 3
 
-    fun isHidden(name: String) = name.startsWith(".")
+    /** Hidden folders, and the one where MTPV keeps a set's data ([SetFolder]), are no sets. */
+    fun isHidden(name: String) = name.startsWith(".") || name == SetFolder.DIR
 
     fun isPdf(name: String, mime: String?) = mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true)
 

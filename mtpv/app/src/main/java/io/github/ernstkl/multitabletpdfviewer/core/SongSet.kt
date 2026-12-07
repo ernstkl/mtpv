@@ -132,12 +132,18 @@ object SetOrder {
     }
 
     /**
-     * Stored order after the songs were rearranged to [songs]. Files that are no songs (unreadable,
-     * no pages) keep their names in the order, at the end, so they are not taken for new files.
+     * Stored order after the songs were rearranged to [songs]. Names that are no songs (unreadable
+     * files, files with no pages, missing songs) stay in the order, each right after the song it
+     * followed before, so they are not taken for new files and a missing song keeps its place.
      */
     fun reordered(stored: List<String>, songs: List<String>): List<String> {
         val songSet = songs.toSet()
-        return songs + stored.filter { it !in songSet }
+        val after = LinkedHashMap<String?, MutableList<String>>()
+        var last: String? = null
+        for (n in stored) {
+            if (n in songSet) last = n else after.getOrPut(last) { mutableListOf() } += n
+        }
+        return after[null].orEmpty() + songs.flatMap { listOf(it) + after[it].orEmpty() }
     }
 }
 
