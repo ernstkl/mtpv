@@ -132,7 +132,7 @@ fun BatteryIndicator(modifier: Modifier = Modifier) {
     }
     Canvas(
         modifier
-            .padding(horizontal = 4.dp, vertical = 15.dp)
+            .padding(horizontal = 4.dp)
             .size(width = 22.dp, height = 11.dp)
             .semantics { contentDescription = "Battery ${b.percent} %" + if (b.charging) ", charging" else "" }
     ) {

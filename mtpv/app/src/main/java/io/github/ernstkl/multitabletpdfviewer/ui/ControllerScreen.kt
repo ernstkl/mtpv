@@ -223,8 +223,10 @@ fun ControllerScreen(rt: ControllerRuntime, onLeaveRole: () -> Unit) {
             }
 
             Row(Modifier.align(Alignment.TopEnd)) {
-                DarkPagesButton(st.tools.dark, rt::setDark)
-                BatteryIndicator()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DarkPagesButton(st.tools.dark, rt::setDark)
+                    BatteryIndicator()
+                }
                 StatusDots(st, Modifier.padding(6.dp))
             }
 

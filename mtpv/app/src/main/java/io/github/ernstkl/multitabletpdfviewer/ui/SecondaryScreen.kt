@@ -125,8 +125,10 @@ fun SecondaryScreen(rt: SecondaryRuntime, onLeaveRole: () -> Unit) {
         MenuButton({ showInfo = true }, Modifier.align(Alignment.TopStart))
 
         Row(Modifier.align(Alignment.TopEnd)) {
-            DarkPagesButton(tools.dark, rt::setDark)
-            BatteryIndicator()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DarkPagesButton(tools.dark, rt::setDark)
+                BatteryIndicator()
+            }
             Box(
                 Modifier
                     .padding(6.dp)
