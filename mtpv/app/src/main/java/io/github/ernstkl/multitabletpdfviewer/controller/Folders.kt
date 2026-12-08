@@ -53,14 +53,17 @@ class Folders(private val context: Context) {
         }
     }
 
-    enum class WriteAccess { YES, NOT_GRANTED, NOT_SUPPORTED }
+    enum class WriteAccess { YES, NOT_GRANTED, NOT_SUPPORTED, NOT_LOCAL }
 
     /**
-     * Whether MTPV can keep the set's data in [folder] ([SetFolder]): write access kept for the
-     * tree it is reached through, and a provider that can create files there.
+     * Whether MTPV can keep the set's data in [folder] ([SetFolder]): a folder stored on the tablet,
+     * write access kept for the tree it is reached through, and a provider that can create files
+     * there. See [SetFolder.mayWrite] for which folders count as on the tablet.
      */
     fun writeAccess(folder: Uri): WriteAccess {
         val key = treeKey(folder) ?: return WriteAccess.NOT_SUPPORTED
+        val id = runCatching { DocumentsContract.getDocumentId(folder) }.getOrNull() ?: key.second
+        if (!SetFolder.mayWrite(folder.authority, id)) return WriteAccess.NOT_LOCAL
         val kept = resolver.persistedUriPermissions.filter { treeKey(it.uri) == key }
         if (kept.none { it.isWritePermission }) {
             // Picked before MTPV asked for write access: the picker granted it anyway, it may still be taken.
@@ -108,16 +111,25 @@ class Folders(private val context: Context) {
 
     /**
      * Writes [content] as file [name] in [dir], whose [files] (name to document ID) are kept up to
-     * date. SAF cannot replace a file in one step, so the content goes to [name].new first, then
-     * replaces [name], then .new goes: whenever the write stops, one of the two is whole.
+     * date. An existing file is overwritten in place; only a provider that cannot truncate a file
+     * gets it deleted and created anew. A write cut short leaves a broken file; app storage still
+     * has everything, and the next write repairs it.
      */
     fun writeFile(dir: Uri, files: MutableMap<String, String>, name: String, content: ByteArray, mime: String = OCTET) {
-        val new = name + SetFolder.NEW
-        deleteFile(dir, files, new)
-        create(dir, files, new, content, mime)
-        deleteFile(dir, files, name)
+        files[name]?.let { id ->
+            val uri = DocumentsContract.buildDocumentUriUsingTree(dir, id)
+            val stream = try {
+                resolver.openOutputStream(uri, "wt")
+            } catch (e: Exception) {
+                null
+            }
+            if (stream != null) {
+                stream.use { it.write(content) }
+                return
+            }
+            deleteFile(dir, files, name)
+        }
         create(dir, files, name, content, mime)
-        deleteFile(dir, files, new)
     }
 
     fun deleteFile(dir: Uri, files: MutableMap<String, String>, name: String) {
@@ -230,9 +242,14 @@ class Folders(private val context: Context) {
     fun all(): List<SetRecord> =
         dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty().mapNotNull(::read)
 
-    /** Forgets the record [r], after it moved to another folder. */
-    fun remove(r: SetRecord) {
-        file(Uri.parse(r.folder)).delete()
+    /**
+     * Forgets the record [r] after it moved to [folder]. Nothing happens if [folder] is the same
+     * folder reached another way (another tree, or the tree URI itself): its record is the same file.
+     */
+    @Synchronized
+    fun remove(r: SetRecord, folder: Uri) {
+        val old = file(Uri.parse(r.folder))
+        if (old != file(folder)) old.delete()
     }
 
     private fun read(f: File): SetRecord? {

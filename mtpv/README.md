@@ -74,7 +74,9 @@ on Android 14+; older controllers resolve once and resolve again when a secondar
    folders are fine, such as Gigs / 2026 / May) and pick it under **Open set from library…**. That
    browses the library: a folder without subfolders opens as a set at a tap, one with subfolders opens
    to show them (↑ goes back up), and *Show this folder as a set* opens the PDFs of the folder shown.
-   Folders starting with "." and folders without PDFs are not shown. The PDFs of a set follow each
+   Folders starting with "." and folders without PDFs are not shown. **Open set from folder…** opens
+   any folder of PDFs as a set, picked with Android's folder picker, also one outside the library (a set
+   folder moved elsewhere, say). The PDFs of a set follow each
    other like one long PDF, in alphabetical order (numbers by value, so "2" comes before "10"). Opening
    the same folder again keeps its order; files added since go to the end, removed ones drop out
    (their place, tick and notes are kept for 30 days in case they come back).
@@ -88,7 +90,10 @@ on Android 14+; older controllers resolve once and resolve again when a secondar
 6. Library data: a renamed file keeps its place, tick and notes. MTPV keeps the order, ticks and notes of
    each set in its folder too, in a subfolder `MTPV-metadata` (written when MTPV leaves the screen), so they
    are backed up wherever the library is kept, a synced folder say. Do not edit or delete it; copying the
-   whole set folder copies it along. If MTPV may only read the library and cannot get write access by
+   whole set folder copies it along. MTPV writes it only to folders stored on the tablet (internal
+   storage, SD card, USB), not below Download and not to the folders of a cloud provider such as
+   Nextcloud or Google Drive opened through Android's file picker: there a set's data stays on the tablet, and MTPV says so when
+   the set is opened. If MTPV may only read the library and cannot get write access by
    itself, it says so when a set is opened: pick the library folder again under **Library folder**.
    If the library moves (say from the SD card to
    internal storage), pick it again under **Library folder**: each set found at the same place in it
@@ -195,10 +200,11 @@ the page there tells how to install MTPV.
   screen (and at start, for sets marked as not yet written): `set.json` (format, counter, order,
   excluded songs, songs with file name, PDF hash, notes file and missing date) and one notes file per
   song with notes (per page the strokes and the IDs of erased strokes). Only changed files are written,
-  each first as `<name>.new`; the record keeps the SHA-256 of what was written. Each installation
-  writes only its own subfolder. A failed write (a cloud provider such as Nextcloud uploads at once and
-  fails while the network changes) is tried again after 15, 30 and 45 s, then at the next start or
-  leaving the screen. A library picked before MTPV asked for write access gets it without asking again
+  overwritten in place (deleted and created anew only where the provider cannot truncate); the record
+  keeps the SHA-256 of what was written, also of the files a failed write got done. Each installation
+  writes only its own subfolder. Only folders of `com.android.externalstorage.documents` outside a
+  top-level `Download` are written to; other providers (cloud, Downloads) count as not writable. A failed write is tried again at the next start
+  or leaving the screen. A library picked before MTPV asked for write access gets it without asking again
   where the picker granted it anyway. The folder is not read back yet. Secondaries only ever see single files: the
   controller works out each screen's file and page.
 - Every display command carries a version (strictly increasing, persisted); secondaries ignore older ones.

@@ -11,6 +11,7 @@ import io.github.ernstkl.multitabletpdfviewer.MtpvApp
 import io.github.ernstkl.multitabletpdfviewer.core.Backup
 import io.github.ernstkl.multitabletpdfviewer.core.DirectAuto
 import io.github.ernstkl.multitabletpdfviewer.core.DirectCode
+import io.github.ernstkl.multitabletpdfviewer.core.FolderCopy
 import io.github.ernstkl.multitabletpdfviewer.core.FolderFile
 import io.github.ernstkl.multitabletpdfviewer.core.LibraryEntry
 import io.github.ernstkl.multitabletpdfviewer.core.LibraryLevel
@@ -402,6 +403,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
                 "MTPV may only read this folder. To keep them in the set folder too, choose the library folder again " +
                     "(menu: Library → Library folder) and allow access."
             Folders.WriteAccess.NOT_SUPPORTED -> "This folder's storage does not let MTPV write there."
+            Folders.WriteAccess.NOT_LOCAL -> "MTPV writes only to folders stored on the tablet, not to cloud folders or Download."
         }
         if (warnedReadOnly.add(folder.toString())) {
             showMessage("The notes, song order and ticks of ${record.name} are kept on this tablet only. $why")
@@ -412,21 +414,15 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         if (pending.add(setId)) prefs.pendingSets = pending.toSet()
     }
 
-    /** Retries left after a failed write, see [writeSetFolders]. */
-    private var folderRetries = FOLDER_RETRIES
-
     /**
      * Writes every set with changes not yet in its folder, one after the other. A set whose
      * folder cannot be written to is dropped from the list: opening it marks it again. One that
-     * fails is tried again a few times while the app lives (a cloud folder fails while the network
-     * changes, as when the direct network stops), and else at the next start or leaving the screen.
+     * fails stays marked, for the next start or leaving the screen.
      */
-    private fun writeSetFolders(retry: Boolean = false) {
+    private fun writeSetFolders() {
         folderScope.launch {
-            if (!retry) folderRetries = FOLDER_RETRIES
             val ids = synchronized(pending) { pending.toSet() }
             if (ids.isEmpty()) return@launch
-            var failed = false
             val records = folders.all().associateBy { it.id }
             for (id in ids) {
                 // Taken off first: a change made while it is written marks it again.
@@ -447,15 +443,6 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
                 } catch (e: Exception) {
                     Log.w(TAG, "could not write the set to its folder", e)
                     markPending(id)
-                    failed = true
-                }
-            }
-            if (failed && folderRetries > 0) {
-                val wait = FOLDER_RETRY_MS * (FOLDER_RETRIES - folderRetries + 1)
-                folderRetries--
-                folderScope.launch {
-                    delay(wait)
-                    writeSetFolders(retry = true)
                 }
             }
         }
@@ -473,7 +460,20 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         val files = folders.files(dir)
         val plan = SetFolder.plan(contents, files.keys, r.folderCopy, System.currentTimeMillis())
         if (plan.isEmpty) return
-        plan.write.forEach { (name, text) -> folders.writeFile(dir, files, name, text.toByteArray()) }
+        Log.i(TAG, "set ${r.name}: folder has ${files.keys.sorted()}, writing ${plan.write.map { it.first }}")
+        // What is in the folder so far: after a failure, the next attempt skips the files written.
+        val done = r.folderCopy?.hashes.orEmpty().toMutableMap()
+        try {
+            plan.write.forEach { (name, text) ->
+                folders.writeFile(dir, files, name, text.toByteArray())
+                done[name] = plan.copy.hashes.getValue(name)
+            }
+        } catch (e: Exception) {
+            if (done != r.folderCopy?.hashes) {
+                folders.update(folder) { it.copy(folderCopy = FolderCopy(r.folderCopy?.counter ?: 0, done)) }
+            }
+            throw e
+        }
         plan.delete.forEach { folders.deleteFile(dir, files, it) }
         folders.update(folder) { it.copy(folderCopy = plan.copy) }
         Log.i(TAG, "set ${r.name} written to its folder: ${plan.write.size} files, ${plan.delete.size} deleted, counter ${plan.copy.counter}")
@@ -517,7 +517,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         val record = synchronized(folders) {
             built.copy(folderCopy = folders.load(folder)?.folderCopy ?: old?.folderCopy).also { folders.save(folder, it) }
         }
-        if (old != null && old.folder != record.folder) folders.remove(old)
+        if (old != null && old.folder != record.folder) folders.remove(old, folder)
         changes.removed.forEach { notes.delete(NotesKey.of(record.id, it)) }
         return record
     }
@@ -1193,8 +1193,6 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
 
     companion object {
         private const val TAG = "MtpvController"
-        private const val FOLDER_RETRIES = 3
-        private const val FOLDER_RETRY_MS = 15_000L
         private const val PAIR_TIMEOUT_MS = 60_000L
         private const val FLUSH_TIMEOUT_MS = 5_000L
         /** mDNS gets this long after start before the first scan. */

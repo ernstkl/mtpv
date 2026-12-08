@@ -83,11 +83,14 @@ private val Sections = listOf(
         listOf(
             "Put one PDF per song in a folder, the set folders below one library folder (menu → Library → Library folder), " +
                 "then pick a set under Open set from library…. A folder with subfolders opens to show them; ↑ goes back up.",
+            "Open set from folder… opens any folder of PDFs as a set, also one outside the library.",
             "The songs follow each other in alphabetical order. " +
                 "Under Songs, tap a song to jump to it, drag = to change the order, untick a song to leave it out.",
             "MTPV never changes the PDFs. It keeps order, ticks and notes in the set folder too, in MTPV-metadata, " +
                 "so they are backed up with the folder. Do not delete it; copying the folder copies the notes along.",
-            "If MTPV says a set is kept on this tablet only, pick the library folder again and allow access.",
+            "MTPV writes only to folders stored on the tablet, not to cloud folders (Nextcloud, Google Drive) or Download: " +
+                "a set there is kept on this tablet only.",
+            "If MTPV says a set is kept on this tablet only because it may only read the folder, pick the library folder again and allow access.",
             "Moved the library? Pick it again under Library → Library folder: sets keep their order, ticks and notes.",
         ),
     ),

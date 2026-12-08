@@ -82,11 +82,14 @@ folder is kept, a synced folder say:
   included, can overwrite what one wrote. The folder holds no internal IDs: songs are named by file
   name and PDF hash, and the notes keys stay inside the controller, so the protocol does not change.
 - App storage is the working copy and changes at once. The folder is written when MTPV leaves the
-  screen, and at start for changes a crash kept back; only files that changed are written, each
-  first as `<name>.new`, since the Storage Access Framework cannot replace a file in one step.
-  Each write that changes anything raises the counter.
-- A folder MTPV cannot write to (only read access granted, or a provider that does not allow it)
-  keeps its set on the tablet only, and MTPV says so when the set is opened. A single PDF keeps its
+  screen, and at start for changes a crash kept back; only files that changed are written,
+  overwritten in place. A write cut short leaves a broken file, which the next write repairs from app storage; reading
+  must therefore treat a broken file as missing. Each write that changes anything raises the
+  counter.
+- Only folders stored on the tablet are written to (internal storage, SD card, USB), and none below
+  Download. A folder of a cloud provider (Nextcloud, Google Drive) is not: each write would need the
+  network at that moment. Such a folder, and one MTPV cannot write to (only read access granted, or a provider that does not
+  allow it), keeps its set on the tablet only, and MTPV says so when the set is opened. A single PDF keeps its
   data in app storage only: its folder could be anything.
 - Planned: reading the folder back when the set is opened, so a moved folder or a new tablet gets
   the set with its notes.

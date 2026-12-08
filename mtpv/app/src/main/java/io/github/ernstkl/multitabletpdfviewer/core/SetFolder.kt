@@ -16,8 +16,6 @@ object SetFolder {
     const val SET_FILE = "set.json"
     const val README = "README.txt"
     const val FORMAT = 1
-    /** A file is written under its name plus this first, so a write cut short leaves one whole copy. */
-    const val NEW = ".new"
 
     val README_TEXT = """
         Written by MTPV (Multi-Tablet PDF Viewer): the song order, the songs left out and the notes
@@ -88,7 +86,7 @@ object SetFolder {
     /**
      * What to write so that a folder holding [existing] (file names) holds [c], given what was
      * written last ([last]): files that are missing or changed, set.json if anything changed, with
-     * the next counter. Every other file in the subfolder goes, leftovers of a cut write included.
+     * the next counter. Every other file in the subfolder goes.
      */
     fun plan(c: Contents, existing: Set<String>, last: FolderCopy?, written: Long): WritePlan {
         val hashes = c.notes.mapValues { sha256(it.value) } + (SET_FILE to sha256(c.setData))
@@ -120,6 +118,20 @@ object SetFolder {
 
     private fun safe(name: String): String =
         name.replace(UNSAFE, "_").trim().take(150).replace(Regex("^\\.+"), "_").ifEmpty { "song" }
+
+    /** The provider of the tablet's own storage: internal storage, SD card, USB drive. */
+    const val LOCAL_STORAGE = "com.android.externalstorage.documents"
+
+    /**
+     * Whether MTPV may write to the folder with [documentId] of provider [authority]: only to the
+     * tablet's own storage, never to a cloud provider (each write would need the network at that
+     * moment) and never below Download, where files come and go.
+     */
+    fun mayWrite(authority: String?, documentId: String): Boolean {
+        if (authority != LOCAL_STORAGE) return false
+        val top = documentId.substringAfter(':').trim('/').substringBefore('/')
+        return !top.equals("Download", ignoreCase = true)
+    }
 
     fun sha256(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

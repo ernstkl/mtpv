@@ -2,6 +2,7 @@ package io.github.ernstkl.multitabletpdfviewer.core
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -76,7 +77,7 @@ class SetFolderTest {
     fun staleFilesAndLeftoversGo() {
         val c = contents(song("A.pdf"))
         val first = SetFolder.plan(c, emptySet(), null, written = 7)
-        val existing = setOf("A.pdf.json", SetFolder.SET_FILE, "Old.pdf.json", "A.pdf.json" + SetFolder.NEW)
+        val existing = setOf("A.pdf.json", SetFolder.SET_FILE, "Old.pdf.json", "A.pdf.json.new")
         val plan = SetFolder.plan(c, existing, first.copy, written = 8)
         assertEquals(emptyList<String>(), plan.write.map { it.first })
         assertEquals(listOf("A.pdf.json.new", "Old.pdf.json"), plan.delete)
@@ -102,6 +103,19 @@ class NotesErasureTest {
     @Test
     fun strokesThatGoAwayAreErased() {
         assertEquals(setOf(1L, 2L), NotesErasure.erased(setOf(1L), listOf(s(2), s(3)), listOf(s(3))))
+    }
+
+    @Test
+    fun writesOnlyToLocalStorageOutsideDownload() {
+        val local = SetFolder.LOCAL_STORAGE
+        assertTrue(SetFolder.mayWrite(local, "primary:Music/Sets/Gig"))
+        assertTrue(SetFolder.mayWrite(local, "1A2B-3C4D:Sets"))
+        assertTrue(SetFolder.mayWrite(local, "primary:Downloaded songs"))
+        assertFalse(SetFolder.mayWrite(local, "primary:Download"))
+        assertFalse(SetFolder.mayWrite(local, "primary:Download/Gig"))
+        assertFalse(SetFolder.mayWrite(local, "1A2B-3C4D:download/Gig"))
+        assertFalse(SetFolder.mayWrite("com.android.providers.downloads.documents", "raw:/storage/emulated/0/Download/Gig"))
+        assertFalse(SetFolder.mayWrite("org.nextcloud.documents", "primary:Music"))
     }
 
     @Test
