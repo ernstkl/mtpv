@@ -55,6 +55,7 @@ import io.github.ernstkl.multitabletpdfviewer.controller.ControllerRuntime
 import io.github.ernstkl.multitabletpdfviewer.controller.ControllerState
 import io.github.ernstkl.multitabletpdfviewer.controller.LinkStatus
 import io.github.ernstkl.multitabletpdfviewer.core.DirectCode
+import io.github.ernstkl.multitabletpdfviewer.core.LocalUndo
 import io.github.ernstkl.multitabletpdfviewer.core.PageKey
 import io.github.ernstkl.multitabletpdfviewer.core.Paging
 import io.github.ernstkl.multitabletpdfviewer.core.PairCode
@@ -178,6 +179,9 @@ fun ControllerScreen(rt: ControllerRuntime, onLeaveRole: () -> Unit) {
                 }, onSwipe = { next -> if (next) rt.next() else rt.prev() }),
         ) {
             val own = st.ownTarget
+            val ownKey = own?.notesKey?.takeIf { own.fileId != null && own.page > 0 }?.let { PageKey(it, own.page) }
+            // Strokes drawn on this screen since it shows the page: only those can be undone.
+            var mine by remember(ownKey) { mutableStateOf(emptyList<Long>()) }
             PageView(own?.fileId, own?.page ?: 0, rt::render, own?.position, rt::skipSong, dark = st.tools.dark) { fileId, page ->
                 // The notes of the song shown, once its page is drawn (two songs may share a PDF).
                 val notesKey = own?.notesKey?.takeIf { own.fileId == fileId && own.page == page }
@@ -185,17 +189,26 @@ fun ControllerScreen(rt: ControllerRuntime, onLeaveRole: () -> Unit) {
                     val key = PageKey(notesKey, page)
                     val strokes = remember(key, changes) { rt.load(key).strokes }
                     // While a secondary still holds this page's latest notes, wait for them before drawing.
-                    NotesLayer(key, strokes, st.tools.tool, enabled = st.holderOf(key) == null, onChange = rt::editNotes,
+                    NotesLayer(key, strokes, st.tools.tool, enabled = st.holderOf(key) == null,
+                        onChange = { k, after ->
+                            if (k == ownKey) mine = LocalUndo.drawn(mine, strokes, after)
+                            rt.editNotes(k, after)
+                        },
                         fingers = st.tools.fingers, dark = st.tools.dark)
                 }
             }
-            if (own?.notesKey != null && own.fileId != null && own.page > 0) {
-                val key = PageKey(own.notesKey, own.page)
+            if (ownKey != null) {
+                val key = ownKey
                 val strokes = remember(key, changes) { rt.load(key).strokes }
                 NoteToolPicker(
                     st.tools.tool, rt::setTool, st.tools.fingers, rt::setFingers,
-                    canUndo = strokes.isNotEmpty() && st.holderOf(key) == null,
-                    onUndo = { rt.editNotes(key, strokes.dropLast(1)) },
+                    canUndo = LocalUndo.canUndo(mine, strokes) && st.holderOf(key) == null,
+                    onUndo = {
+                        LocalUndo.undo(mine, strokes)?.let { (page, left) ->
+                            mine = left
+                            rt.editNotes(key, page)
+                        }
+                    },
                     modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 )
             }
@@ -211,6 +224,7 @@ fun ControllerScreen(rt: ControllerRuntime, onLeaveRole: () -> Unit) {
 
             Row(Modifier.align(Alignment.TopEnd)) {
                 DarkPagesButton(st.tools.dark, rt::setDark)
+                BatteryIndicator()
                 StatusDots(st, Modifier.padding(6.dp))
             }
 

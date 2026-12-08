@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.ernstkl.multitabletpdfviewer.core.LocalUndo
 import io.github.ernstkl.multitabletpdfviewer.core.PageKey
 import io.github.ernstkl.multitabletpdfviewer.core.PairCode
 import io.github.ernstkl.multitabletpdfviewer.net.DirectWifi
@@ -77,6 +78,10 @@ fun SecondaryScreen(rt: SecondaryRuntime, onLeaveRole: () -> Unit) {
                 onLongPress = { showInfo = true },
             ),
     ) {
+        val shownKey = notes.notesKey?.takeIf { notes.fileId == display.fileId && notes.page == display.page && display.page > 0 }
+            ?.let { PageKey(it, display.page) }
+        // Strokes drawn on this screen since it shows the page: only those can be undone.
+        var mine by remember(shownKey) { mutableStateOf(emptyList<Long>()) }
         PageView(
             display.fileId, display.page, rt::render, display.position,
             onSkip = { next -> rt.sendInput(if (next) "song:next" else "song:prev") }, dark = tools.dark,
@@ -85,7 +90,11 @@ fun SecondaryScreen(rt: SecondaryRuntime, onLeaveRole: () -> Unit) {
             if (notes.fileId == fileId && notes.page == page && notesKey != null) {
                 NotesLayer(
                     PageKey(notesKey, page), notes.strokes, tools.tool, enabled = true,
-                    onChange = rt::editNotes, onPen = rt::setPenDown, fingers = tools.fingers, dark = tools.dark,
+                    onChange = { k, after ->
+                        if (k == shownKey) mine = LocalUndo.drawn(mine, notes.strokes, after)
+                        rt.editNotes(k, after)
+                    },
+                    onPen = rt::setPenDown, fingers = tools.fingers, dark = tools.dark,
                 )
             }
         }
@@ -94,8 +103,13 @@ fun SecondaryScreen(rt: SecondaryRuntime, onLeaveRole: () -> Unit) {
             val key = PageKey(notes.notesKey.orEmpty(), display.page)
             NoteToolPicker(
                 tools.tool, rt::pickTool, tools.fingers, rt::setFingers,
-                canUndo = shown && notes.strokes.isNotEmpty(),
-                onUndo = { rt.editNotes(key, notes.strokes.dropLast(1)) },
+                canUndo = shown && LocalUndo.canUndo(mine, notes.strokes),
+                onUndo = {
+                    LocalUndo.undo(mine, notes.strokes)?.let { (page, left) ->
+                        mine = left
+                        rt.editNotes(key, page)
+                    }
+                },
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
             )
         }
@@ -112,6 +126,7 @@ fun SecondaryScreen(rt: SecondaryRuntime, onLeaveRole: () -> Unit) {
 
         Row(Modifier.align(Alignment.TopEnd)) {
             DarkPagesButton(tools.dark, rt::setDark)
+            BatteryIndicator()
             Box(
                 Modifier
                     .padding(6.dp)

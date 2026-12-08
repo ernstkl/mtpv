@@ -209,7 +209,11 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         if (_state.value.session.set == null) reloadFolder() else relocateFolder()
         // The restored set counts as opened: written to its folder (the first time too), or the user told why not.
         _state.value.session.folder?.let(Uri::parse)?.let { folder ->
-            folderScope.launch { folders.load(folder)?.let { checkWriteAccess(folder, it) } }
+            folderScope.launch {
+                // A folder that cannot be read (gone, storage removed) is no question of write access.
+                if (folders.presence(folder) != Folders.Presence.THERE) return@launch
+                folders.load(folder)?.let { checkWriteAccess(folder, it) }
+            }
         }
         // Also changes a crash or kill kept from their folders.
         writeSetFolders()
@@ -550,7 +554,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         val present = r.order.filter { it in r.songs } + r.songs.keys.filter { it !in r.order }
         val songs = present.map { song(it, r.songs.getValue(it), null) } + r.missing.map { song(it.name, it.entry, it.since) }
         val contents = SetFolder.contents(prefs.deviceUuid, prefs.deviceName, r.order, r.excluded, songs)
-        val dir = folders.metadataDir(folder, prefs.deviceUuid)
+        val dir = folders.metadataDir(folder, SetFolder.subfolderName(prefs.deviceUuid))
         val files = folders.files(dir)
         val plan = SetFolder.plan(contents, files.keys, r.folderCopy, System.currentTimeMillis())
         if (plan.isEmpty) return
@@ -680,7 +684,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
                         Folders.Presence.GONE -> if (r.folder != open) gone += r
                         Folders.Presence.THERE -> {
                             val subs = runCatching { folders.subfolderCounters(folder) }.getOrDefault(emptyMap())
-                            val old = SetFolder.oldSubfolders(prefs.deviceUuid, subs.mapValues { it.value.second })
+                            val old = SetFolder.oldSubfolders(SetFolder.subfolderName(prefs.deviceUuid), subs.mapValues { it.value.second })
                             if (old.isNotEmpty()) oldData[r.name] = (oldData[r.name].orEmpty() + old.map { subs.getValue(it).first })
                         }
                         Folders.Presence.UNKNOWN -> Unit

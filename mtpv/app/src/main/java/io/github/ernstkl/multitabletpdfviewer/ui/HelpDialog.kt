@@ -100,7 +100,7 @@ private val Sections = listOf(
         "Notes",
         "Draw with a stylus, or with a finger after tapping the finger button.",
         listOf(
-            "Pick pen, marker or eraser in the bar at the bottom left; ↶ undoes.",
+            "Pick pen, marker or eraser in the bar at the bottom left; ↶ takes back what you drew on this screen since the page came up.",
             "Without a stylus, tap the square finger button (green = on) to draw with a finger; " +
                 "taps and swipes on the page then no longer turn it. A stylus always draws. " +
                 "Tool and finger button change on all screens at once.",

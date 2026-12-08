@@ -166,6 +166,11 @@ class SetFolderTest {
     }
 
     @Test
+    fun subfolderNameIsTheStartOfTheUuid() {
+        assertEquals("0d255007", SetFolder.subfolderName("0D255007-cad0-4aa1-b3aa-f4ce482ae1ab"))
+    }
+
+    @Test
     fun onlyOlderSubfoldersOfOthersGo() {
         assertEquals(listOf("a", "c"), SetFolder.oldSubfolders("me", mapOf("me" to 5L, "a" to 4L, "b" to 6L, "c" to 1L, "d" to null, "e" to 5L)))
         assertEquals(emptyList<String>(), SetFolder.oldSubfolders("me", mapOf("a" to 1L)))

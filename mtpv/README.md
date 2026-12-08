@@ -142,8 +142,8 @@ only lets a tablet into the network; pairing is still needed to control the scre
 
 Notes: write with the stylus on any screen; fingers keep turning pages. The tool bar in the
 bottom-left corner picks black/red/blue pen, yellow marker or eraser with one tap. The eraser removes whole strokes; the stylus eraser end works too. ↶ removes the
-page's strokes one by one, newest first, whichever screen they were drawn on (erasing is not
-undone). Without a stylus, tap the square finger switch at the left of the bar (green = on): a
+strokes drawn on this screen since it shows the page, one by one, newest first; strokes from other
+screens or from before the page came up stay (erasing is not undone). Without a stylus, tap the square finger switch at the left of the bar (green = on): a
 finger then draws like the stylus, and taps and swipes on the page no longer turn it, so use a pedal or switch it off again.
 Tool and finger switch are the same on all screens, like one big sheet of paper: what you pick on
 one screen is picked on all of them. A stylus always draws, whatever the finger switch says.
@@ -202,7 +202,7 @@ the page there tells how to install MTPV.
   path, if most of its files are there. A song whose file is gone or changed stays in the record as
   missing, with the date it went missing, and is dropped at the first opening after 30 days. A single
   PDF gets a record of its own, keyed by its document.
-- A folder set is also written to `MTPV-metadata/<controller UUID>/` in its folder when MTPV leaves the
+- A folder set is also written to `MTPV-metadata/<ID>/` in its folder (ID: the first 8 hex digits of the controller UUID) when MTPV leaves the
   screen (and at start, for sets marked as not yet written): `set.json` (format, counter, order,
   excluded songs, songs with file name, PDF hash, notes file and missing date) and one notes file per
   song with notes (per page the strokes and the IDs of erased strokes). Only changed files are written,
@@ -212,7 +212,7 @@ the page there tells how to install MTPV.
   top-level `Download` are written to; other providers (cloud, Downloads) count as not writable. A failed write is tried again at the next start
   or leaving the screen. A library picked before MTPV asked for write access gets it without asking again
   where the picker granted it anyway.
-- When a folder set is opened from a folder MTPV would write to, every `MTPV-metadata/<UUID>/` is
+- When a folder set is opened from a folder MTPV would write to, every `MTPV-metadata/<ID>/` is
   read (set.json first, by counter); the newest one that reads back whole and passes the checks (as
   for a backup import) is taken as a whole if its counter is higher than the one the record last
   wrote and it is not this installation's own. Songs keep the notes keys the record has for their

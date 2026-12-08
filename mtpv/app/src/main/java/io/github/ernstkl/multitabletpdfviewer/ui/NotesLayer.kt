@@ -181,7 +181,8 @@ private fun DrawScope.drawNote(tool: Tool, color: Int, width: Float, points: Flo
 /**
  * Tool bar: the square finger switch (a finger writing a line) turns finger drawing on (green) and off (grey, crossed out);
  * then pen colours (a small dot on white), marker and eraser, the selected one underlined, each picked with one tap; last
- * the undo button, which removes the page's last stroke, whoever drew it; dimmed on an empty page.
+ * the undo button, which removes the last stroke drawn on this screen since it shows the page ([LocalUndo]); dimmed
+ * when there is none.
  */
 @Composable
 fun NoteToolPicker(

@@ -88,6 +88,30 @@ object NotesKey {
     fun isValid(key: String): Boolean = key.split('/').let { it.size == 2 && it.all(ID::matches) }
 }
 
+/**
+ * Undo takes back only strokes drawn on this screen since it began showing the page, the last one
+ * first; strokes from other screens or from earlier stay. [mine] holds the IDs of the strokes
+ * drawn here, oldest first.
+ */
+object LocalUndo {
+    /** [mine] after the page went from [before] to [after] by drawing here. */
+    fun drawn(mine: List<Long>, before: List<Stroke>, after: List<Stroke>): List<Long> {
+        val old = before.mapTo(HashSet()) { it.id }
+        return mine + after.map { it.id }.filter { it !in old && it !in mine }
+    }
+
+    fun canUndo(mine: List<Long>, strokes: List<Stroke>): Boolean = strokes.any { it.id in mine }
+
+    /** The page without the last stroke drawn here that is still on it, and what is left of [mine]; null if there is none. */
+    fun undo(mine: List<Long>, strokes: List<Stroke>): Pair<List<Stroke>, List<Long>>? {
+        val present = strokes.mapTo(HashSet()) { it.id }
+        val i = mine.indexOfLast { it in present }
+        if (i < 0) return null
+        val id = mine[i]
+        return strokes.filter { it.id != id } to mine.take(i)
+    }
+}
+
 object NotesErasure {
     /**
      * The erased IDs of a page saved as [after] that was [before], with [erasedBefore]: strokes

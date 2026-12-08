@@ -6,7 +6,7 @@ import java.security.MessageDigest
 
 /**
  * A folder set keeps its data in its folder, so that it is backed up wherever the folder is kept
- * and moves with it: MTPV-metadata/<controller ID>/ holds set.json (song order, songs left out,
+ * and moves with it: MTPV-metadata/<controller ID>/ ([subfolderName]) holds set.json (song order, songs left out,
  * the songs) and one notes file per song with notes. Each controller installation writes only its
  * own subfolder. Songs are named by file name and PDF hash; the folder holds no internal IDs.
  * App storage stays the working copy; the folder is written when MTPV leaves the screen.
@@ -224,6 +224,13 @@ object SetFolder {
         val top = documentId.substringAfter(':').trim('/').substringBefore('/')
         return !top.equals("Download", ignoreCase = true)
     }
+
+    /**
+     * The name of the subfolder of installation [uuid]: the first 8 hex digits of its UUID, short to
+     * read in a file manager and still unique among one user's installations. set.json keeps the
+     * whole UUID.
+     */
+    fun subfolderName(uuid: String): String = uuid.replace("-", "").take(8).lowercase()
 
     fun sha256(text: String): String =
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

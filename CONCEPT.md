@@ -75,7 +75,7 @@ folder is kept, a synced folder say:
   01 Song A.pdf
   MTPV-metadata/
     README.txt
-    <controller ID>/
+    <controller ID>/      first 8 hex digits of the installation's UUID
       set.json          format, counter, order, songs left out, songs: file name, PDF hash, notes file
       01 Song A.pdf.json  the song's notes: per page the strokes and the IDs of erased strokes
 ```
