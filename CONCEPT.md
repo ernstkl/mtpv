@@ -56,8 +56,10 @@ Rules that follow from this:
   only by an explicit act: **Copy notes from…** on that song (from any song with exactly the same
   PDF). Planned feature: a PDF with notes embedded by MTPV, put into the folder, brings its notes
   along.
-- When the library moves, a set follows its folder (same place below the library folder, most
-  files still there): it is the same view on the same folder.
+- A set moved or copied with its folder (and `MTPV-metadata/`) is the same set: it brings its
+  order, ticks and notes along. When the library moves, a set whose folder holds no set data (a
+  cloud folder, say) follows its folder by its place below the library folder (most files still
+  there).
 
 The PDF does not carry the notes, and the app should not pretend it does: copying a single PDF to
 another folder copies the input, not the set. Copying the whole folder copies its `MTPV-metadata/`
@@ -91,8 +93,15 @@ folder is kept, a synced folder say:
   network at that moment. Such a folder, and one MTPV cannot write to (only read access granted, or a provider that does not
   allow it), keeps its set on the tablet only, and MTPV says so when the set is opened. A single PDF keeps its
   data in app storage only: its folder could be anything.
-- Planned: reading the folder back when the set is opened, so a moved folder or a new tablet gets
-  the set with its notes.
+- When a set is opened, MTPV reads the folder back (only folders it would write to). The newest
+  subfolder that reads back whole (highest counter; a broken file counts as missing) is taken as a
+  whole, order, ticks and all notes, if its counter is higher than the one app storage last wrote
+  and it was written by another installation. So a moved folder, a new tablet or cleared app data
+  gets the set with its notes. The folder's content is checked like a backup import.
+- The library is the place to browse for sets, and one folder grant covers all sets below it
+  (Android allows an app at most 512). A set's identity comes from its folder, not from its place
+  in the library. Only when the library folder is picked anew (it moved) is a set without a record
+  matched by its place below the library; such a set is then written to its new folder at once.
 
 ## Building blocks
 
@@ -119,8 +128,9 @@ folder is kept, a synced folder say:
   folder cannot change content under a known hash. A set record is keyed by its folder's document
   ID, so it is the same set whether the folder was picked directly or reached through the library.
   The record also keeps a random set ID and the folder's path below the library folder. When the
-  library moves, its folders get new document IDs; the record is then re-associated with the folder
-  at the same path, if most of its files are there, and keeps its set ID and with it the notes.
+  library moves, its folders get new document IDs; a set whose folder brings no set data of its own
+  is then re-associated with the folder at the same path, if most of its files are there, and keeps
+  its set ID and with it the notes.
 - **Little on the page but the page.** Small buttons along the top and bottom edge, nothing else.
   The controller's menu is a drawer, opened by a tap in the middle or a small ☰ button; there is no
   edge swipe, so it never clashes with the pen or page turns.

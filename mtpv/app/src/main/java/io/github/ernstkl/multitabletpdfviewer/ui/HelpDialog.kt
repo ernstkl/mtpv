@@ -87,11 +87,13 @@ private val Sections = listOf(
             "The songs follow each other in alphabetical order. " +
                 "Under Songs, tap a song to jump to it, drag = to change the order, untick a song to leave it out.",
             "MTPV never changes the PDFs. It keeps order, ticks and notes in the set folder too, in MTPV-metadata, " +
-                "so they are backed up with the folder. Do not delete it; copying the folder copies the notes along.",
+                "so they are backed up with the folder. Do not delete it. A set folder copied or moved, also to another tablet, " +
+                "brings its order, ticks and notes along when it is opened.",
             "MTPV writes only to folders stored on the tablet, not to cloud folders (Nextcloud, Google Drive) or Download: " +
                 "a set there is kept on this tablet only.",
             "If MTPV says a set is kept on this tablet only because it may only read the folder, pick the library folder again and allow access.",
             "Moved the library? Pick it again under Library → Library folder: sets keep their order, ticks and notes.",
+            "The library is only where MTPV looks for sets: a set lives in its folder, wherever that is.",
         ),
     ),
     HelpSection(

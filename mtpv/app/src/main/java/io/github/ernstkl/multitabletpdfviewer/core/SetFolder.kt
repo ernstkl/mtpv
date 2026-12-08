@@ -119,6 +119,87 @@ object SetFolder {
     private fun safe(name: String): String =
         name.replace(UNSAFE, "_").trim().take(150).replace(Regex("^\\.+"), "_").ifEmpty { "song" }
 
+    /** A song as read back from a set folder, with its notes by page (revisions 0). */
+    class ReadSong(val name: String, val hash: String, val missingSince: Long?, val pages: Map<Int, NotesStore.Page>)
+
+    /** A set as a controller's subfolder holds it, read back and checked; [order] and [excluded] name only its songs. */
+    class Data(
+        val controller: String,
+        val controllerName: String,
+        val counter: Long,
+        val order: List<String>,
+        val excluded: Set<String>,
+        val songs: List<ReadSong>,
+    )
+
+    const val MAX_FILE = 16L * 1024 * 1024
+    private const val MAX_SONGS = 10_000
+    private const val MAX_PAGE = 100_000
+    private val HASH = Regex("[0-9a-f]{64}")
+
+    /** The counter in [setJson], to try the newest subfolder first; null if it has none. */
+    fun counter(setJson: String): Long? = runCatching { JSONObject(setJson).getLong("counter") }.getOrNull()
+
+    /**
+     * Reads a subfolder back: [setJson] and the notes files it names, whose content [notesFile]
+     * gives by file name (null if missing or unreadable). The folder is input from outside, so
+     * everything is checked; null if anything is wrong or of a newer format. A write cut short
+     * leaves a broken file, so a broken subfolder counts as missing.
+     */
+    fun read(setJson: String, notesFile: (String) -> String?): Data? = runCatching {
+        val o = JSONObject(setJson)
+        require(o.getInt("format") in 1..FORMAT)
+        val counter = o.getLong("counter").also { require(it >= 1) }
+        val list = o.getJSONArray("songs")
+        require(list.length() <= MAX_SONGS)
+        val present = HashSet<String>()
+        val songs = List(list.length()) { i ->
+            val s = list.getJSONObject(i)
+            val name = s.getString("name")
+            require(name.isNotBlank() && name.length <= 1000 && '/' !in name)
+            val hash = s.getString("hash")
+            require(HASH.matches(hash))
+            val since = if (s.has("missingSince")) s.getLong("missingSince").also { require(it >= 0) } else null
+            if (since == null) require(present.add(name)) { "song twice" }
+            val pages = if (s.has("notes")) {
+                val file = s.getString("notes")
+                require(file.endsWith(".json") && file != SET_FILE && '/' !in file)
+                notesPages(notesFile(file)!!, name, hash)
+            } else {
+                emptyMap()
+            }
+            ReadSong(name, hash, since, pages)
+        }
+        val names = songs.mapTo(HashSet()) { it.name }
+        fun strings(a: JSONArray?) = if (a == null) emptyList() else List(a.length()) { a.getString(it) }
+        Data(
+            controller = o.getString("controller"),
+            controllerName = o.optString("controllerName"),
+            counter = counter,
+            order = strings(o.optJSONArray("order")).filter { it in names }.distinct(),
+            excluded = strings(o.optJSONArray("excluded")).filterTo(HashSet()) { it in names },
+            songs = songs,
+        )
+    }.getOrNull()
+
+    private fun notesPages(text: String, name: String, hash: String): Map<Int, NotesStore.Page> {
+        val o = JSONObject(text)
+        require(o.getInt("format") in 1..FORMAT && o.getString("song") == name && o.getString("hash") == hash)
+        val pages = o.getJSONObject("pages")
+        val result = sortedMapOf<Int, NotesStore.Page>()
+        for (key in pages.keys()) {
+            val n = key.toInt()
+            require(n in 1..MAX_PAGE && key == n.toString())
+            val p = pages.getJSONObject(key)
+            val strokes = NotesJson.fromJson(p.optJSONArray("strokes"))
+            strokes.forEach { st ->
+                require(st.points.size % 2 == 0 && st.points.all { it.isFinite() } && st.width.isFinite() && st.width > 0)
+            }
+            result[n] = NotesStore.Page(0, strokes, NotesJson.idsFromJson(p.optJSONArray("erased")))
+        }
+        return result
+    }
+
     /** The provider of the tablet's own storage: internal storage, SD card, USB drive. */
     const val LOCAL_STORAGE = "com.android.externalstorage.documents"
 

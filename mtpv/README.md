@@ -90,14 +90,16 @@ on Android 14+; older controllers resolve once and resolve again when a secondar
 6. Library data: a renamed file keeps its place, tick and notes. MTPV keeps the order, ticks and notes of
    each set in its folder too, in a subfolder `MTPV-metadata` (written when MTPV leaves the screen), so they
    are backed up wherever the library is kept, a synced folder say. Do not edit or delete it; copying the
-   whole set folder copies it along. MTPV writes it only to folders stored on the tablet (internal
+   whole set folder copies it along: opened on this or another tablet (**Open set from folder…**, or
+   from the library), the set comes back with its order, ticks and notes, as written last. MTPV writes it only to folders stored on the tablet (internal
    storage, SD card, USB), not below Download and not to the folders of a cloud provider such as
    Nextcloud or Google Drive opened through Android's file picker: there a set's data stays on the tablet, and MTPV says so when
    the set is opened. If MTPV may only read the library and cannot get write access by
    itself, it says so when a set is opened: pick the library folder again under **Library folder**.
-   If the library moves (say from the SD card to
-   internal storage), pick it again under **Library folder**: each set found at the same place in it
-   keeps its order, ticks and notes.
+   The library is where MTPV looks for sets; it is not part of a set. If the library moves (say from
+   the SD card to internal storage), pick it again under **Library folder**: each set brings its data
+   along in its folder, and one whose folder had none (a cloud folder) keeps its order, ticks and notes
+   if it is found at the same place in the new library.
    **Library → Export all data…** saves the notes, song order and ticks of all sets, and the note tool
    and dark pages setting, to one zip file (it first fetches unsaved notes from the secondaries). Not the
    PDFs: they stay in the library. **Import all data…** replaces all of them on this device by those in
@@ -205,7 +207,14 @@ the page there tells how to install MTPV.
   writes only its own subfolder. Only folders of `com.android.externalstorage.documents` outside a
   top-level `Download` are written to; other providers (cloud, Downloads) count as not writable. A failed write is tried again at the next start
   or leaving the screen. A library picked before MTPV asked for write access gets it without asking again
-  where the picker granted it anyway. The folder is not read back yet. Secondaries only ever see single files: the
+  where the picker granted it anyway.
+- When a folder set is opened from a folder MTPV would write to, every `MTPV-metadata/<UUID>/` is
+  read (set.json first, by counter); the newest one that reads back whole and passes the checks (as
+  for a backup import) is taken as a whole if its counter is higher than the one the record last
+  wrote and it is not this installation's own. Songs keep the notes keys the record has for their
+  names; the notes of the others go. Without a record found by document ID, a set picked in the
+  library is matched by its path below the library (`SetAdoption`) first, and written to its new
+  folder at once. Secondaries only ever see single files: the
   controller works out each screen's file and page.
 - Every display command carries a version (strictly increasing, persisted); secondaries ignore older ones.
 - Notes are vector strokes in page-relative coordinates. The controller keeps the authoritative copy

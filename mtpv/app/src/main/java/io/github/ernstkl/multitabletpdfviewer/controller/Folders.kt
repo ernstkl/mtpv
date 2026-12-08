@@ -62,8 +62,7 @@ class Folders(private val context: Context) {
      */
     fun writeAccess(folder: Uri): WriteAccess {
         val key = treeKey(folder) ?: return WriteAccess.NOT_SUPPORTED
-        val id = runCatching { DocumentsContract.getDocumentId(folder) }.getOrNull() ?: key.second
-        if (!SetFolder.mayWrite(folder.authority, id)) return WriteAccess.NOT_LOCAL
+        if (!isLocal(folder)) return WriteAccess.NOT_LOCAL
         val kept = resolver.persistedUriPermissions.filter { treeKey(it.uri) == key }
         if (kept.none { it.isWritePermission }) {
             // Picked before MTPV asked for write access: the picker granted it anyway, it may still be taken.
@@ -77,6 +76,44 @@ class Folders(private val context: Context) {
         }.getOrNull() ?: 0
         return if (flags and Document.FLAG_DIR_SUPPORTS_CREATE != 0) WriteAccess.YES else WriteAccess.NOT_SUPPORTED
     }
+
+    /** Whether [folder] is stored on the tablet, so MTPV keeps set data there ([SetFolder.mayWrite]). */
+    fun isLocal(folder: Uri): Boolean {
+        val id = runCatching { DocumentsContract.getDocumentId(folder) }.getOrNull()
+            ?: treeKey(folder)?.second ?: return false
+        return SetFolder.mayWrite(folder.authority, id)
+    }
+
+    /**
+     * The set data in [folder]'s MTPV-metadata, newest first: of each controller's subfolder that
+     * reads back whole ([SetFolder.read]), only the newest is read in full. Null if there is none.
+     */
+    fun readSetData(folder: Uri): SetFolder.Data? {
+        val meta = list(folder)?.firstOrNull { it.isDir && it.name == SetFolder.DIR } ?: return null
+        val metaUri = DocumentsContract.buildDocumentUriUsingTree(folder, meta.id)
+        val candidates = list(metaUri).orEmpty().filter { it.isDir }.mapNotNull { d ->
+            val dir = DocumentsContract.buildDocumentUriUsingTree(folder, d.id)
+            val files = list(dir)?.filter { !it.isDir }?.associate { it.name to it.id } ?: return@mapNotNull null
+            val set = files[SetFolder.SET_FILE]?.let { readText(dir, it) } ?: return@mapNotNull null
+            val counter = SetFolder.counter(set) ?: return@mapNotNull null
+            Triple(counter, set) { name: String -> files[name]?.let { readText(dir, it) } }
+        }
+        return candidates.sortedByDescending { it.first }.firstNotNullOfOrNull { (_, set, file) -> SetFolder.read(set, file) }
+    }
+
+    private fun readText(dir: Uri, id: String): String? = runCatching {
+        resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(dir, id))?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > SetFolder.MAX_FILE) return@use null
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    }.getOrNull()
 
     /**
      * MTPV's own subfolder for controller [controller] in [folder], MTPV-metadata/<controller>/,

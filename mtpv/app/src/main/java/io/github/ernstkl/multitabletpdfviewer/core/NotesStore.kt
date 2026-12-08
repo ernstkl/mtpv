@@ -89,17 +89,38 @@ class NotesStore(context: Context, private val onChange: (String) -> Unit = {}) 
         val before = load(key)
         val page = Page(before.rev + 1, strokes, NotesErasure.erased(before.erased, before.strokes, strokes))
         if (key.notesKey in deleted) return page
+        write(key, page)
+        _changes.value++
+        onChange(key.notesKey)
+        return page
+    }
+
+    private fun write(key: PageKey, page: Page) {
         val f = file(key)
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, f.name + ".tmp")
-        val json = JSONObject().put("rev", page.rev).put("strokes", NotesJson.toJson(strokes))
+        val json = JSONObject().put("rev", page.rev).put("strokes", NotesJson.toJson(page.strokes))
         if (page.erased.isNotEmpty()) json.put("erased", NotesJson.idsToJson(page.erased))
         tmp.writeText(json.toString())
         tmp.renameTo(f)
         loaded[key] = page
+    }
+
+    /**
+     * Replaces all notes of song [notesKey] with [pages] (read from a set folder). Each page's
+     * revision goes up, also of a page now empty, so edits a secondary made on the replaced
+     * notes are merged, not taken as they are.
+     */
+    @Synchronized
+    fun replace(notesKey: String, pages: Map<Int, Page>) {
+        val before = pageFiles(notesKey).mapNotNull { it.name.removeSuffix(".json").toIntOrNull() }
+        for (n in before.toSet() + pages.keys) {
+            val key = PageKey(notesKey, n)
+            val p = pages[n]
+            write(key, Page(load(key).rev + 1, p?.strokes.orEmpty(), p?.erased.orEmpty()))
+        }
         _changes.value++
-        onChange(key.notesKey)
-        return page
+        onChange(notesKey)
     }
 
     /** The pages of song [notesKey] that have notes or erased strokes, by page number. */

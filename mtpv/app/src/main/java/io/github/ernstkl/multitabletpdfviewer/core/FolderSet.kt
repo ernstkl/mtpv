@@ -144,7 +144,8 @@ object SongReconcile {
 /**
  * Moving the library gives each folder a new document ID, so its record is not found by key any
  * more. A folder without a record takes over the one with the same path below the library folder,
- * if most of that record's songs are still there.
+ * if most of that record's songs are still there. Needed for sets whose folder holds no set data
+ * of its own ([SetFolder]: a cloud folder, say); newer data in the folder still wins.
  */
 object SetAdoption {
     fun pick(records: List<SetRecord>, path: List<String>, present: Collection<String>): SetRecord? {

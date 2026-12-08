@@ -17,6 +17,7 @@ import io.github.ernstkl.multitabletpdfviewer.core.LibraryEntry
 import io.github.ernstkl.multitabletpdfviewer.core.LibraryLevel
 import io.github.ernstkl.multitabletpdfviewer.core.NoteTool
 import io.github.ernstkl.multitabletpdfviewer.core.ToolState
+import io.github.ernstkl.multitabletpdfviewer.core.MissingSong
 import io.github.ernstkl.multitabletpdfviewer.core.NotesKey
 import io.github.ernstkl.multitabletpdfviewer.core.NotesSource
 import io.github.ernstkl.multitabletpdfviewer.core.NotesSources
@@ -353,8 +354,22 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         val name = folders.name(folder)
         val present = files.associateBy { it.name }
         // A folder without a record may be a set whose library moved.
-        val old = folders.load(folder)
-            ?: path?.let { p -> SetAdoption.pick(folders.all().filter { it.folder != folder.toString() }, p, present.keys) }
+        val byKey = folders.load(folder)
+        val adopted = if (byKey != null) null else path?.let { p ->
+            SetAdoption.pick(folders.all().filter { it.folder != folder.toString() }, p, present.keys)
+        }
+        // The set data in the folder wins if it is newer: written by another installation, or
+        // the folder moved here, or this tablet's data is gone. This installation's own subfolder
+        // is never newer than app storage.
+        val data = if (folders.isLocal(folder)) runCatching { folders.readSetData(folder) }.getOrNull() else null
+        val known = byKey ?: adopted
+        val old = if (data != null && data.counter > (known?.folderCopy?.counter ?: 0) &&
+            (known == null || data.controller != prefs.deviceUuid)
+        ) {
+            takeFolderData(folder, name, known, data)
+        } else {
+            known
+        }
         val names = SetOrder.merge(old?.order.orEmpty(), present.keys)
         val stored = names.mapIndexedNotNull { i, n ->
             _state.update { it.copy(busy = "Loading ${i + 1} of ${names.size}…") }
@@ -370,6 +385,8 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         })
         if (set.songs.isEmpty()) error("no PDFs in $name")
         checkWriteAccess(folder, record)
+        // A set found by its place in a library picked anew gets its data into its new folder now.
+        if (adopted != null && old === adopted) writeSetFolders()
         withContext(Dispatchers.Main) {
             updateSession { s ->
                 val first = when {
@@ -384,6 +401,41 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         }
         cache.evict(set.songs.map { it.fileId }.toSet())
         releaseUnusedFolders()
+    }
+
+    /**
+     * Takes the set data read from [folder] as a whole, since it is newer than [old] (null: this
+     * tablet has none): order, ticks and notes. Songs keep the notes IDs [old] has for their names,
+     * so screens showing them stay valid; notes of [old]'s other songs go. The record is saved by
+     * [updateRecord].
+     */
+    private fun takeFolderData(folder: Uri, name: String, old: SetRecord?, data: SetFolder.Data): SetRecord {
+        Log.i(TAG, "set $name: taking the data in its folder, counter ${data.counter}, from ${data.controllerName}")
+        val id = old?.id ?: NotesKey.newId()
+        val free = old?.songs.orEmpty().mapValuesTo(HashMap()) { it.value.notesId }
+        val songs = LinkedHashMap<String, SongEntry>()
+        val missing = mutableListOf<MissingSong>()
+        val reused = HashSet<String>()
+        for (s in data.songs) {
+            val notesId = (if (s.missingSince == null) free.remove(s.name) else null)?.also { reused += it } ?: NotesKey.newId()
+            val entry = SongEntry(s.hash, notesId)
+            if (s.missingSince == null) songs[s.name] = entry else missing += MissingSong(s.name, entry, s.missingSince)
+            if (s.pages.isNotEmpty() || notesId in reused) notes.replace(NotesKey.of(id, notesId), s.pages)
+        }
+        (free.values + old?.missing.orEmpty().map { it.entry.notesId }).forEach { notes.delete(NotesKey.of(id, it)) }
+        showMessage("Song order, ticks and notes of the set \"$name\" were read from its folder (written by ${data.controllerName}).")
+        return SetRecord(
+            id = id,
+            folder = old?.folder ?: folder.toString(),
+            name = name,
+            order = data.order,
+            files = old?.files.orEmpty(),
+            excluded = data.excluded,
+            songs = songs,
+            path = old?.path,
+            missing = missing,
+            folderCopy = FolderCopy(maxOf(data.counter, old?.folderCopy?.counter ?: 0), old?.folderCopy?.hashes.orEmpty()),
+        )
     }
 
     /**
@@ -406,7 +458,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
             Folders.WriteAccess.NOT_LOCAL -> "MTPV writes only to folders stored on the tablet, not to cloud folders or Download."
         }
         if (warnedReadOnly.add(folder.toString())) {
-            showMessage("The notes, song order and ticks of ${record.name} are kept on this tablet only. $why")
+            showMessage("The notes, song order and ticks of the set \"${record.name}\" are kept on this tablet only. $why")
         }
     }
 
@@ -470,7 +522,13 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
             }
         } catch (e: Exception) {
             if (done != r.folderCopy?.hashes) {
-                folders.update(folder) { it.copy(folderCopy = FolderCopy(r.folderCopy?.counter ?: 0, done)) }
+                // set.json is written last: once it is there, the folder has the new counter.
+                val counter = if (SetFolder.SET_FILE in plan.write.map { it.first } && done[SetFolder.SET_FILE] == plan.copy.hashes[SetFolder.SET_FILE]) {
+                    plan.copy.counter
+                } else {
+                    r.folderCopy?.counter ?: 0
+                }
+                folders.update(folder) { it.copy(folderCopy = FolderCopy(counter, done)) }
             }
             throw e
         }
@@ -513,9 +571,11 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
             path = path ?: old?.path,
             missing = changes.missing,
         )
-        // What is in the set folder may have been written while the files were read.
+        // What is in the set folder may have been written while the files were read; the higher
+        // counter counts (one taken from the folder is higher than the record's).
         val record = synchronized(folders) {
-            built.copy(folderCopy = folders.load(folder)?.folderCopy ?: old?.folderCopy).also { folders.save(folder, it) }
+            val copy = listOfNotNull(folders.load(folder)?.folderCopy, old?.folderCopy).maxByOrNull { it.counter }
+            built.copy(folderCopy = copy).also { folders.save(folder, it) }
         }
         if (old != null && old.folder != record.folder) folders.remove(old, folder)
         changes.removed.forEach { notes.delete(NotesKey.of(record.id, it)) }

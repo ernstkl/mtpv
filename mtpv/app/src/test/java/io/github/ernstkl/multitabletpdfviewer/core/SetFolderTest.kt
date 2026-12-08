@@ -3,6 +3,7 @@ package io.github.ernstkl.multitabletpdfviewer.core
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -95,14 +96,73 @@ class SetFolderTest {
         assertEquals(7L, page.getJSONArray("erased").getLong(0))
         assertEquals(null, SetFolder.notesJson("A.pdf", "ha", emptyMap()))
     }
-}
 
-class NotesErasureTest {
-    private fun s(id: Long) = Stroke(id, Tool.PEN, 0, 0.01f, floatArrayOf(0f, 0f))
+    private val h1 = "1".repeat(64)
+    private val h2 = "2".repeat(64)
+    private val stroke = Stroke(42, Tool.PEN, -16777216, 0.003f, floatArrayOf(0.1f, 0.2f, 0.3f, 0.4f))
+
+    /** A subfolder as written: set.json and the notes files, by name. */
+    private fun written(): Map<String, String> {
+        val pages = mapOf(2 to NotesStore.Page(5, listOf(stroke), setOf(7L)))
+        val songs = listOf(
+            SetFolder.Song("A.pdf", h1, null, SetFolder.notesJson("A.pdf", h1, pages)),
+            SetFolder.Song("B.pdf", h2, null, null),
+            SetFolder.Song("A.pdf", h2, 99, SetFolder.notesJson("A.pdf", h2, pages)),
+        )
+        val c = SetFolder.contents("ctrl", "Tablet", listOf("B.pdf", "A.pdf", "Gone.pdf"), setOf("B.pdf", "Gone.pdf"), songs)
+        return SetFolder.plan(c, emptySet(), FolderCopy(4, emptyMap()), written = 1).write.toMap()
+    }
+
+    private fun read(files: Map<String, String>) = SetFolder.read(files.getValue(SetFolder.SET_FILE)) { files[it] }
 
     @Test
-    fun strokesThatGoAwayAreErased() {
-        assertEquals(setOf(1L, 2L), NotesErasure.erased(setOf(1L), listOf(s(2), s(3)), listOf(s(3))))
+    fun readsBackWhatWasWritten() {
+        val files = written()
+        assertEquals(5L, SetFolder.counter(files.getValue(SetFolder.SET_FILE)))
+        val d = read(files)!!
+        assertEquals("ctrl", d.controller)
+        assertEquals("Tablet", d.controllerName)
+        assertEquals(5L, d.counter)
+        assertEquals(listOf("B.pdf", "A.pdf"), d.order)
+        assertEquals(setOf("B.pdf"), d.excluded)
+        assertEquals(listOf("A.pdf", "B.pdf", "A.pdf"), d.songs.map { it.name })
+        assertEquals(listOf(null, null, 99L), d.songs.map { it.missingSince })
+        val page = d.songs[0].pages.getValue(2)
+        assertEquals(listOf(42L), page.strokes.map { it.id })
+        assertEquals(0.3f, page.strokes[0].points[2], 1e-6f)
+        assertEquals(setOf(7L), page.erased)
+        assertTrue(d.songs[1].pages.isEmpty())
+        assertEquals(h2, d.songs[2].hash)
+        assertEquals(setOf(2), d.songs[2].pages.keys)
+    }
+
+    @Test
+    fun aBrokenOrMissingFileMakesTheSubfolderCountAsMissing() {
+        val files = written()
+        val notesFile = files.keys.first { it != SetFolder.SET_FILE }
+        assertNull(read(files - notesFile))
+        assertNull(read(files + (notesFile to files.getValue(notesFile).take(20))))
+        assertNull(read(files + (SetFolder.SET_FILE to files.getValue(SetFolder.SET_FILE).dropLast(1))))
+    }
+
+    @Test
+    fun badInputIsRejected() {
+        val files = written()
+        fun withSet(f: (JSONObject) -> Unit) = files + (SetFolder.SET_FILE to JSONObject(files.getValue(SetFolder.SET_FILE)).also(f).toString())
+        fun firstSong(f: (JSONObject) -> Unit) = withSet { f(it.getJSONArray("songs").getJSONObject(0)) }
+        assertNull(read(withSet { it.put("format", SetFolder.FORMAT + 1) }))
+        assertNull(read(withSet { it.put("counter", 0) }))
+        assertNull(read(firstSong { it.put("hash", "xyz") }))
+        assertNull(read(firstSong { it.put("name", "a/b.pdf") }))
+        assertNull(read(firstSong { it.put("notes", "../x.json") }))
+        assertNull(read(firstSong { it.put("name", "B.pdf") })) // a song twice
+        val notesFile = files.keys.first { it.startsWith("A.pdf.json") }
+        fun withNotes(f: (JSONObject) -> Unit) = files + (notesFile to JSONObject(files.getValue(notesFile)).also(f).toString())
+        assertNull(read(withNotes { it.put("hash", h2) }))
+        assertNull(read(withNotes { it.getJSONObject("pages").put("0", JSONObject()) }))
+        assertNull(read(withNotes {
+            it.getJSONObject("pages").getJSONObject("2").getJSONArray("strokes").getJSONObject(0).getJSONArray("points").put(0.5)
+        }))
     }
 
     @Test
@@ -116,6 +176,15 @@ class NotesErasureTest {
         assertFalse(SetFolder.mayWrite(local, "1A2B-3C4D:download/Gig"))
         assertFalse(SetFolder.mayWrite("com.android.providers.downloads.documents", "raw:/storage/emulated/0/Download/Gig"))
         assertFalse(SetFolder.mayWrite("org.nextcloud.documents", "primary:Music"))
+    }
+}
+
+class NotesErasureTest {
+    private fun s(id: Long) = Stroke(id, Tool.PEN, 0, 0.01f, floatArrayOf(0f, 0f))
+
+    @Test
+    fun strokesThatGoAwayAreErased() {
+        assertEquals(setOf(1L, 2L), NotesErasure.erased(setOf(1L), listOf(s(2), s(3)), listOf(s(3))))
     }
 
     @Test
