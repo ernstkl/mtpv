@@ -200,6 +200,17 @@ object SetFolder {
         return result
     }
 
+    /**
+     * The subfolders of other installations that may go: those older than this installation's own
+     * ([own]), by the counters of their set.json ([counters] by subfolder name, null if unreadable).
+     * Without an own subfolder, or one whose counter is unknown, none: they may be the only copy.
+     * One that cannot be read stays too: it may be a newer format.
+     */
+    fun oldSubfolders(own: String, counters: Map<String, Long?>): List<String> {
+        val mine = counters[own] ?: return emptyList()
+        return counters.filter { (name, c) -> name != own && c != null && c < mine }.keys.sorted()
+    }
+
     /** The provider of the tablet's own storage: internal storage, SD card, USB drive. */
     const val LOCAL_STORAGE = "com.android.externalstorage.documents"
 

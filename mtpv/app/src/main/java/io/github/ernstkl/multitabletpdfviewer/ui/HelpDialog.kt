@@ -118,6 +118,8 @@ private val Sections = listOf(
                 "after fetching unsaved notes from the secondaries. The PDFs stay in the library.",
             "Import all data… on a new install brings them back; it replaces what is there. " +
                 "Then pick the library folder again, and pair the screens again.",
+            "Clean up set data… removes older data of other MTPV installations from set folders, " +
+                "and the data of sets whose folder is gone. It asks first.",
         ),
     ),
     HelpSection(

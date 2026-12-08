@@ -105,6 +105,10 @@ on Android 14+; older controllers resolve once and resolve again when a secondar
    PDFs: they stay in the library. **Import all data…** replaces all of them on this device by those in
    such a file, after asking. To move to another tablet: export, install, import, then pick the library
    folder again; each set then gets its order, ticks and notes back. Paired screens are not in the file: pair them again.
+   **Clean up set data…** removes, after asking, what is no longer needed: in set folders, the older
+   data of other MTPV installations (a reinstall, an earlier tablet) where this tablet's is newer, and
+   on this tablet, the data of sets whose folder is gone. Only folders on the tablet that MTPV can
+   still reach are looked at; a removed SD card does not count as gone.
 7. Turn pages: tap the left/right third of any screen, controller or secondary, swipe (to the left for the
    next page, like paper), or use a Bluetooth pedal on any of them (Page Up/Down, arrow keys, Space/Enter). Secondaries pass the page turn to the controller.
    Pages turn until the last page is on the leftmost screen; screens past the end show ∅.
@@ -242,7 +246,8 @@ the page there tells how to install MTPV.
 On screen only: there is no service. Each role uses the network only between the activity's
 `onStart` and `onStop` (`resume` and `pause` of the role's runtime). In the background a secondary
 stops its server, its mDNS service and the direct network; the controller drops its links, discovery,
-scans and the direct network. State on disk (session, display, unsaved notes) is untouched, so coming
+scans and the direct network; secondaries that may hold unsaved notes first hand them in (up to
+3 s), so they reach the set folders written then. State on disk (session, display, unsaved notes) is untouched, so coming
 back is the same as reconnecting after a break.
 
 Security: everything between the tablets is encrypted (TLS 1.3), PDFs and notes included. Once

@@ -85,6 +85,40 @@ class Folders(private val context: Context) {
     }
 
     /**
+     * Each subfolder of [folder]'s MTPV-metadata, by name, with the counter in its set.json (null if
+     * it has none or cannot be read). Empty if there is no MTPV-metadata.
+     */
+    fun subfolderCounters(folder: Uri): Map<String, Pair<Uri, Long?>> {
+        val meta = list(folder)?.firstOrNull { it.isDir && it.name == SetFolder.DIR } ?: return emptyMap()
+        val metaUri = DocumentsContract.buildDocumentUriUsingTree(folder, meta.id)
+        return list(metaUri).orEmpty().filter { it.isDir }.associate { d ->
+            val dir = DocumentsContract.buildDocumentUriUsingTree(folder, d.id)
+            val set = list(dir)?.firstOrNull { !it.isDir && it.name == SetFolder.SET_FILE }?.let { readText(dir, it.id) }
+            d.name to (dir to set?.let(SetFolder::counter))
+        }
+    }
+
+    /** Deletes the folder [dir] with all it holds. */
+    fun deleteFolder(dir: Uri) {
+        if (!DocumentsContract.deleteDocument(resolver, dir)) throw IOException("cannot delete the folder")
+    }
+
+    enum class Presence { THERE, GONE, UNKNOWN }
+
+    /**
+     * Whether [folder] is still there. Gone only if the top of the folder it is reached through can
+     * be read but [folder] cannot: without access, or with the storage removed, it is unknown.
+     */
+    fun presence(folder: Uri): Presence {
+        fun readable(uri: Uri) = runCatching {
+            resolver.query(uri, arrayOf(Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
+        }.getOrDefault(false)
+        if (!DocumentsContract.isTreeUri(folder)) return Presence.UNKNOWN
+        if (readable(folder)) return Presence.THERE
+        return if (readable(folderOf(folder))) Presence.GONE else Presence.UNKNOWN
+    }
+
+    /**
      * The set data in [folder]'s MTPV-metadata, newest first: of each controller's subfolder that
      * reads back whole ([SetFolder.read]), only the newest is read in full. Null if there is none.
      */
@@ -278,6 +312,12 @@ class Folders(private val context: Context) {
     /** The records of all sets, to find a moved set or other copies of a song. */
     fun all(): List<SetRecord> =
         dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty().mapNotNull(::read)
+
+    /** Forgets the record [r], whose folder is gone. */
+    @Synchronized
+    fun forget(r: SetRecord) {
+        file(Uri.parse(r.folder)).delete()
+    }
 
     /**
      * Forgets the record [r] after it moved to [folder]. Nothing happens if [folder] is the same

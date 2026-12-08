@@ -156,6 +156,9 @@ fun ControllerScreen(rt: ControllerRuntime, onLeaveRole: () -> Unit) {
                         MenuItem("Import all data…", "Replaces them with a file from Export", indent = true) {
                             menu { confirmImport = true }
                         }
+                        MenuItem("Clean up set data…", "Old data of other installations, sets whose folder is gone", indent = true) {
+                            menu(rt::surveyCleanup)
+                        }
                     }
                     MenuItem("Help") { menu { showHelp = true } }
                 }
@@ -247,6 +250,28 @@ fun ControllerScreen(rt: ControllerRuntime, onLeaveRole: () -> Unit) {
         )
     }
     st.copyNotes?.let { CopyNotesDialog(it, rt::copyNotes, rt::closeCopyNotes) }
+    st.cleanup?.let { c ->
+        AlertDialog(
+            onDismissRequest = rt::closeCleanup,
+            title = { Text("Clean up set data?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (c.oldData.isNotEmpty()) {
+                        Text("Older data of other MTPV installations (a reinstall, another tablet) in the folders of these sets; " +
+                            "this tablet's data there is newer:")
+                        c.oldData.keys.forEach { Text("• $it") }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                    if (c.gone.isNotEmpty()) {
+                        Text("Sets whose folder is gone; their song order, ticks and notes are removed from this tablet:")
+                        c.gone.forEach { Text("• ${it.name}") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { rt.cleanUp(c) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = rt::closeCleanup) { Text("Cancel") } },
+        )
+    }
 
     st.pairing?.let { p ->
         AlertDialog(

@@ -98,6 +98,10 @@ folder is kept, a synced folder say:
   whole, order, ticks and all notes, if its counter is higher than the one app storage last wrote
   and it was written by another installation. So a moved folder, a new tablet or cleared app data
   gets the set with its notes. The folder's content is checked like a backup import.
+- Leaving the screen, the controller first fetches unsaved notes from the secondaries (briefly),
+  so the folders written then hold them. Older subfolders of other installations and records of
+  sets whose folder is gone are removed only by an explicit "Clean up set data", after asking; a
+  folder that cannot be reached (storage removed, no access) never counts as gone.
 - The library is the place to browse for sets, and one folder grant covers all sets below it
   (Android allows an app at most 512). A set's identity comes from its folder, not from its place
   in the library. Only when the library folder is picked anew (it moved) is a set without a record

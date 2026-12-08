@@ -87,6 +87,12 @@ data class LibraryUi(
     val showsOpenSet get() = openPath.isNotEmpty() && path.lastOrNull()?.documentId == openPath.last()
 }
 
+/**
+ * What "Clean up set data" would remove: the subfolders of other installations older than this
+ * one's, by set name ([oldData]), and the sets whose folder is gone ([gone]).
+ */
+data class CleanupUi(val oldData: Map<String, List<Uri>>, val gone: List<SetRecord>)
+
 /** Notes the song [song] can copy: [sources] with the same PDF, newest first, each with its last change. */
 data class CopyNotesUi(
     val song: String,
@@ -111,6 +117,8 @@ data class ControllerState(
     val library: LibraryUi? = null,
     /** Copy notes from…, while it is open. */
     val copyNotes: CopyNotesUi? = null,
+    /** Clean up set data, while its question is open. */
+    val cleanup: CleanupUi? = null,
     val busy: String? = null,
     val message: String? = null,
 ) {
@@ -209,6 +217,12 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
 
     /** MTPV came to the screen (main thread): find the secondaries and bring them in line. */
     fun resume() {
+        // Back before the last pause was done fetching notes: that pause ends here.
+        leaving?.let {
+            it.cancel()
+            leaving = null
+            dropLinks()
+        }
         active = true
         if (directWanted) direct.start(_directCode.value)
         discovery = Discovery(app, ::onFound, ::onLost).also { it.start() }
@@ -219,9 +233,14 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         if (screensShown) screensJob = scope.launch(Dispatchers.Main) { scanWhileScreens() }
     }
 
+    /** A pause still fetching notes from the screens before it drops the links, see [pause]. */
+    private var leaving: Job? = null
+
     /**
      * MTPV left the screen (main thread): drop links, discovery, scans and the direct network, so
-     * nothing runs in the background. Notes written on a secondary stay there until it is reached again.
+     * nothing runs in the background. First the secondaries that may hold unsaved notes hand them in,
+     * for up to [LEAVE_FLUSH_MS], so they reach the set folder written then. Notes a secondary could
+     * not hand in stay there until it is reached again.
      */
     fun pause() {
         active = false
@@ -233,15 +252,38 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         discovery?.stop()
         discovery = null
         directWanted = direct.state.value != DirectState.Off
+        val st = _state.value
+        val holders = st.held.keys.filter { st.links[it]?.online == true }.mapNotNull { links[it]?.first }
+        if (holders.isEmpty()) {
+            dropLinks()
+            writeSetFolders()
+            return
+        }
+        leaving = folderScope.launch {
+            val me = coroutineContext[Job]
+            withTimeoutOrNull(LEAVE_FLUSH_MS) { coroutineScope { holders.map { async { it.flush() } }.awaitAll() } }
+            withContext(Dispatchers.Main) {
+                if (leaving == me) {
+                    leaving = null
+                    dropLinks()
+                }
+            }
+            writeSetFolders()
+        }
+    }
+
+    private fun dropLinks() {
         direct.stop()
         links.values.forEach { it.second.cancel() }
         links.clear()
         _state.update { it.copy(links = emptyMap(), held = emptyMap(), scanning = false) }
-        writeSetFolders()
     }
 
     fun stop() {
         pause()
+        leaving?.cancel()
+        leaving = null
+        dropLinks()
         scope.cancel()
     }
 
@@ -444,7 +486,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
      */
     private fun checkWriteAccess(folder: Uri, record: SetRecord) {
         val access = folders.writeAccess(folder)
-        Log.i(TAG, "set ${record.name}: write access $access")
+        if (BuildConfig.DEBUG) Log.d(TAG, "set ${record.name}: write access $access")
         val why = when (access) {
             Folders.WriteAccess.YES -> {
                 // Also the first write of a set that has none in its folder yet.
@@ -487,7 +529,7 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
                 if (!DocumentsContract.isTreeUri(folder)) continue
                 val access = folders.writeAccess(folder)
                 if (access != Folders.WriteAccess.YES) {
-                    Log.i(TAG, "set ${r.name} not written to its folder: $access")
+                    if (BuildConfig.DEBUG) Log.d(TAG, "set ${r.name} not written to its folder: $access")
                     continue
                 }
                 try {
@@ -512,7 +554,6 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
         val files = folders.files(dir)
         val plan = SetFolder.plan(contents, files.keys, r.folderCopy, System.currentTimeMillis())
         if (plan.isEmpty) return
-        Log.i(TAG, "set ${r.name}: folder has ${files.keys.sorted()}, writing ${plan.write.map { it.first }}")
         // What is in the folder so far: after a failure, the next attempt skips the files written.
         val done = r.folderCopy?.hashes.orEmpty().toMutableMap()
         try {
@@ -609,11 +650,89 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
 
     /**
      * Gives up read access to folders no longer needed (Android keeps at most 512 grants per app):
-     * all but the library folder and the folder the open set was read from.
+     * all but the library folder, the folder the open set was read from, and those of sets with
+     * changes not yet in their folders (written when MTPV leaves the screen).
      */
     private fun releaseUnusedFolders() {
-        val keep = listOfNotNull(prefs.library, _state.value.session.folder).map(Uri::parse)
+        val waiting = synchronized(pending) { pending.toSet() }
+        val unwritten = if (waiting.isEmpty()) emptyList() else folders.all().filter { it.id in waiting }.map { it.folder }
+        val keep = (listOfNotNull(prefs.library, _state.value.session.folder) + unwritten).map(Uri::parse)
         runCatching { folders.releaseAllBut(keep) }
+    }
+
+    // --- cleanup ---
+
+    /**
+     * Looks for what "Clean up set data" removes ([CleanupUi]) and asks, or says there is nothing.
+     * Only folders on the tablet are looked at, and only those MTPV can still reach.
+     */
+    fun surveyCleanup() {
+        scope.launch(orderWrites) {
+            try {
+                _state.update { it.copy(busy = "Looking at the sets…") }
+                val open = _state.value.session.folder
+                val oldData = LinkedHashMap<String, List<Uri>>()
+                val gone = mutableListOf<SetRecord>()
+                for (r in folders.all().sortedBy { it.name.lowercase() }) {
+                    val folder = Uri.parse(r.folder)
+                    if (!DocumentsContract.isTreeUri(folder) || !folders.isLocal(folder)) continue
+                    when (folders.presence(folder)) {
+                        Folders.Presence.GONE -> if (r.folder != open) gone += r
+                        Folders.Presence.THERE -> {
+                            val subs = runCatching { folders.subfolderCounters(folder) }.getOrDefault(emptyMap())
+                            val old = SetFolder.oldSubfolders(prefs.deviceUuid, subs.mapValues { it.value.second })
+                            if (old.isNotEmpty()) oldData[r.name] = (oldData[r.name].orEmpty() + old.map { subs.getValue(it).first })
+                        }
+                        Folders.Presence.UNKNOWN -> Unit
+                    }
+                }
+                if (oldData.isEmpty() && gone.isEmpty()) {
+                    showMessage("Nothing to clean up: no set folder holds older data of another MTPV installation, " +
+                        "and no set's folder is gone.")
+                } else {
+                    _state.update { it.copy(cleanup = CleanupUi(oldData, gone)) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage("Could not look at the sets: ${e.message}")
+            } finally {
+                _state.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    fun closeCleanup() = _state.update { it.copy(cleanup = null) }
+
+    /** Removes what [c] lists: the old subfolders, and the gone sets with their notes on this tablet. */
+    fun cleanUp(c: CleanupUi) {
+        closeCleanup()
+        scope.launch(orderWrites) {
+            var failed = 0
+            for (dir in c.oldData.values.flatten()) {
+                runCatching { folders.deleteFolder(dir) }.onFailure { failed++ }
+            }
+            val records = folders.all()
+            for (r in c.gone) {
+                folders.forget(r)
+                synchronized(pending) {
+                    if (pending.remove(r.id)) prefs.pendingSets = pending.toSet()
+                }
+                // A set ID another record still uses keeps its notes.
+                if (records.none { it.id == r.id && it.folder != r.folder }) {
+                    (r.songs.values.map { it.notesId } + r.missing.map { it.entry.notesId })
+                        .forEach { notes.delete(NotesKey.of(r.id, it)) }
+                }
+            }
+            val removed = c.oldData.values.sumOf { it.size } - failed
+            showMessage(
+                listOfNotNull(
+                    if (removed > 0) "Removed ${count(removed, "old subfolder")} of other MTPV installations." else null,
+                    if (c.gone.isNotEmpty()) "Removed ${count(c.gone.size, "set")} whose folder is gone." else null,
+                    if (failed > 0) "${count(failed, "subfolder")} could not be removed." else null,
+                ).joinToString(" ")
+            )
+        }
     }
 
     /**
@@ -1254,6 +1373,8 @@ class ControllerRuntime(private val app: MtpvApp) : NotesHub {
     companion object {
         private const val TAG = "MtpvController"
         private const val PAIR_TIMEOUT_MS = 60_000L
+        /** How long leaving the screen waits for the secondaries' unsaved notes. */
+        private const val LEAVE_FLUSH_MS = 3_000L
         private const val FLUSH_TIMEOUT_MS = 5_000L
         /** mDNS gets this long after start before the first scan. */
         private const val SCAN_FIRST_MS = 2_000L

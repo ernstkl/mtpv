@@ -166,6 +166,13 @@ class SetFolderTest {
     }
 
     @Test
+    fun onlyOlderSubfoldersOfOthersGo() {
+        assertEquals(listOf("a", "c"), SetFolder.oldSubfolders("me", mapOf("me" to 5L, "a" to 4L, "b" to 6L, "c" to 1L, "d" to null, "e" to 5L)))
+        assertEquals(emptyList<String>(), SetFolder.oldSubfolders("me", mapOf("a" to 1L)))
+        assertEquals(emptyList<String>(), SetFolder.oldSubfolders("me", mapOf("me" to null, "a" to 1L)))
+    }
+
+    @Test
     fun writesOnlyToLocalStorageOutsideDownload() {
         val local = SetFolder.LOCAL_STORAGE
         assertTrue(SetFolder.mayWrite(local, "primary:Music/Sets/Gig"))
