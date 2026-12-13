@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.ernstkl.multitabletpdfviewer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.12.2"
+        versionCode = 8
+        versionName = "0.13.0"
         buildConfigField("String", "GIT_COMMIT", gitCommit?.let { "\"$it\"" } ?: "null")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

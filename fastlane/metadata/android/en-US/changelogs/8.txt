@@ -1,0 +1,6 @@
+- Order, ticks and notes of a set are also kept in its folder (subfolder MTPV-metadata): copy the folder and they come along, on this or another tablet
+- Open set from folder… opens any folder of PDFs as a set
+- Library → Clean up set data… removes data no longer needed
+- Notes are fetched from all screens when MTPV is left
+- Undo takes back only strokes drawn on this screen since the page came up
+- Battery symbol on every screen
